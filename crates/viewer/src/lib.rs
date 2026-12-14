@@ -44,6 +44,15 @@ pub fn build_router(state: Arc<AppState>, static_dir: Option<PathBuf>) -> Router
 
 /// Connect to the configured catalog backend and run the viewer HTTP server until Ctrl+C.
 pub async fn serve(args: CliArgs) -> Result<()> {
+    serve_with_shutdown(args, shutdown_signal()).await
+}
+
+/// Connect to the configured catalog backend and run the viewer HTTP server until
+/// `shutdown` completes.
+pub async fn serve_with_shutdown<F>(args: CliArgs, shutdown: F) -> Result<()>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
     args.catalog.validate()?;
 
     let (catalog, info): (Arc<dyn CatalogBackend>, AppInfo) = if args.server.demo {
@@ -95,7 +104,7 @@ pub async fn serve(args: CliArgs) -> Result<()> {
         args.server.listen
     );
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(shutdown)
         .await?;
     Ok(())
 }
