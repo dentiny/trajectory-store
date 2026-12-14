@@ -10,23 +10,35 @@ use trajectory_store_client::{
     QuackPoolConfig, TrajectoryStoreClient, TrajectoryStoreClientConfig,
 };
 
-use crate::config::ServerCliArgs;
+use crate::config::{EmbeddedRunPlan, ServerCliArgs, ServerCommand};
 
 const PROCESS_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Run `trajectory-store-server` according to the parsed CLI arguments.
+/// Run `trajectory-store-server` according to the selected subcommand.
 pub async fn run(args: ServerCliArgs) -> Result<()> {
-    args.validate()?;
-
-    if !args.with_duckdb_server {
-        let viewer_args = args.build_viewer_args(None);
-        return trajectory_store_viewer::serve(viewer_args).await;
+    match args.command {
+        ServerCommand::Viewer(viewer_args) => trajectory_store_viewer::serve(*viewer_args).await,
+        ServerCommand::Local(local_args) => {
+            tracing::info!(
+                data_dir = %local_args.data_dir.display(),
+                quack_listen_uri = %local_args.quack_listen_uri,
+                viewer_listen = %local_args.listen,
+                "starting trajectory-store-server in local mode"
+            );
+            let plan = local_args.into_run_plan(args.observability)?;
+            run_embedded(plan).await
+        }
+        ServerCommand::Objstore(objstore_args) => {
+            let plan = objstore_args.into_run_plan(args.observability)?;
+            run_embedded(plan).await
+        }
     }
+}
 
-    let obj_cfg = args.build_objserver_config()?;
+async fn run_embedded(plan: EmbeddedRunPlan) -> Result<()> {
+    let obj_cfg = plan.objserver_config;
     let admin_addr = obj_cfg.admin_listen_addr;
     let checkpoint_interval = obj_cfg.checkpoint_interval;
-    let listen_uri = obj_cfg.quack.listen_uri.clone();
 
     let server = tokio::task::spawn_blocking(move || ObjServer::start(&obj_cfg))
         .await
@@ -43,14 +55,14 @@ pub async fn run(args: ServerCliArgs) -> Result<()> {
         None
     };
 
-    let viewer_args = args.build_viewer_args(Some(&listen_uri));
+    let viewer_args = plan.viewer_args;
 
-    if !args.embedded.skip_init_extensions {
+    if !plan.skip_init_extensions {
         init_store_extensions(&viewer_args).await?;
     }
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let mut viewer_handle = if !args.no_viewer {
+    let mut viewer_handle = if !plan.no_viewer {
         let mut rx = shutdown_rx.clone();
         Some(tokio::spawn(async move {
             trajectory_store_viewer::serve_with_shutdown(viewer_args, async move {
@@ -164,7 +176,9 @@ pub async fn run(args: ServerCliArgs) -> Result<()> {
     shutdown_res
 }
 
-async fn init_store_extensions(viewer_args: &trajectory_store_viewer::config::CliArgs) -> Result<()> {
+async fn init_store_extensions(
+    viewer_args: &trajectory_store_viewer::config::CliArgs,
+) -> Result<()> {
     let quack_cfg = viewer_args.duckdb_client.build_client_config()?;
     let mut store_cfg = TrajectoryStoreClientConfig::new(quack_cfg)
         .with_pool(QuackPoolConfig::default().with_max_size(1));

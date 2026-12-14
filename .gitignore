@@ -27,3 +27,6 @@ rustc-ice-*.txt
 node_modules/
 frontend/dist/
 *.tsbuildinfo
+
+# Local server data
+.trajectory-store/
