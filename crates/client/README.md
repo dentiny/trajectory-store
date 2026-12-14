@@ -38,6 +38,6 @@ By default, `TrajectoryStoreClientConfig::new(...)` loads:
 
 - `agent_runs` (from DuckDB `community`) — provides `CALL ingest_agent_run(...)` and manages `agent_runs.jobs` / `agent_runs.trials` migrations.
 - `duck_schema` (from DuckDB `community`) — enables `schema_evolve` / `schema_rollback` for additional user-defined tables.
-- `httpfs` (core) — automatically loaded when `source` or `trajectory_destination` uses an `s3://` URI.
+- `cache_httpfs` (from DuckDB `community`) — automatically loaded when `source` or `trajectory_destination` references external storage (`s3://`, `gs://`, `gcs://`, `r2://`, `http://`, `https://`).
 
 Additional extensions can be appended with `TrajectoryStoreClientConfig::with_extension`.

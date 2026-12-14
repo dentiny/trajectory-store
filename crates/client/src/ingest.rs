@@ -47,13 +47,14 @@ impl ImportTrajectoryRequest {
         self
     }
 
-    /// Return `true` if either `source` or `trajectory_destination` uses an `s3://` URI.
-    pub fn uses_s3(&self) -> bool {
-        is_s3_uri(&self.source)
+    /// Return `true` if either `source` or `trajectory_destination` references external
+    /// remote storage (e.g. `s3://`, `gs://`, `gcs://`, `r2://`, `http://`, `https://`).
+    pub fn uses_remote_storage(&self) -> bool {
+        is_remote_uri(&self.source)
             || self
                 .trajectory_destination
                 .as_deref()
-                .is_some_and(is_s3_uri)
+                .is_some_and(is_remote_uri)
     }
 
     /// Render the `CALL ingest_agent_run(...)` SQL statement.
@@ -86,8 +87,14 @@ pub struct ImportTrajectoryResult {
     pub trials_ingested: u64,
 }
 
-fn is_s3_uri(value: &str) -> bool {
-    value.starts_with("s3://") || value.starts_with("S3://")
+fn is_remote_uri(value: &str) -> bool {
+    let Some((scheme, _)) = value.split_once("://") else {
+        return false;
+    };
+    matches!(
+        scheme.to_ascii_lowercase().as_str(),
+        "s3" | "s3a" | "s3n" | "gs" | "gcs" | "r2" | "http" | "https"
+    )
 }
 
 fn validate_str_arg(value: &str, field: &str) -> Result<()> {
@@ -125,7 +132,7 @@ mod tests {
         let req = ImportTrajectoryRequest::new("/data/jobs/o'reilly")
             .with_destination("s3://bucket/datasets/o'reilly")
             .with_format("harbor");
-        assert!(req.uses_s3());
+        assert!(req.uses_remote_storage());
         let sql = req.to_sql().expect("render sql");
         assert_eq!(
             sql,
@@ -134,9 +141,21 @@ mod tests {
     }
 
     #[test]
+    fn request_detects_gcs_and_other_remote_uris() {
+        assert!(ImportTrajectoryRequest::new("gs://bucket/jobs/j1").uses_remote_storage());
+        assert!(
+            ImportTrajectoryRequest::new("/local/jobs/j1")
+                .with_destination("gcs://bucket/datasets/j1")
+                .uses_remote_storage()
+        );
+        assert!(ImportTrajectoryRequest::new("https://example.com/job").uses_remote_storage());
+        assert!(!ImportTrajectoryRequest::new("/local/jobs/j1").uses_remote_storage());
+    }
+
+    #[test]
     fn request_to_sql_omits_optional_arguments() {
         let req = ImportTrajectoryRequest::new("/data/jobs/empty-job");
-        assert!(!req.uses_s3());
+        assert!(!req.uses_remote_storage());
         let sql = req.to_sql().expect("render sql");
         assert_eq!(sql, "CALL ingest_agent_run('/data/jobs/empty-job');");
     }

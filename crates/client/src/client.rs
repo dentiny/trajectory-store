@@ -78,13 +78,13 @@ impl TrajectoryStoreClient {
         request: &ImportTrajectoryRequest,
     ) -> Result<ImportTrajectoryResult> {
         let call_sql = request.to_sql()?;
-        let needs_httpfs = request.uses_s3();
+        let needs_external_access = request.uses_remote_storage();
         let failure_cleanup = request.failure_cleanup.or(self.session.failure_cleanup);
         let session = self.session.clone();
 
         self.client
             .with_client(move |q| {
-                prepare_session(q, &session, needs_httpfs)?;
+                prepare_session(q, &session, needs_external_access)?;
                 if let Some(enabled) = failure_cleanup {
                     q.execute(&format!("SET agent_runs_failure_cleanup = {enabled};"))
                         .context("failed to configure agent_runs_failure_cleanup")?;
@@ -140,7 +140,7 @@ impl TrajectoryStoreClient {
 fn prepare_session(
     client: &mut QuackClient,
     session: &SessionOptions,
-    ensure_httpfs: bool,
+    needs_external_access: bool,
 ) -> Result<()> {
     if let Some(catalog) = &session.catalog {
         validate_ident(catalog, "catalog")?;
@@ -150,21 +150,26 @@ fn prepare_session(
     }
 
     let mut has_httpfs = false;
+    let mut install_any = false;
     for ext in &session.extensions {
-        if ext.name.eq_ignore_ascii_case("httpfs") {
+        if ext.name.eq_ignore_ascii_case("cache_httpfs") || ext.name.eq_ignore_ascii_case("httpfs")
+        {
             has_httpfs = true;
         }
+        install_any |= ext.install;
         let sql = ext.to_sql()?;
         client
             .execute(&sql)
             .with_context(|| format!("failed to load DuckDB extension `{}`", ext.name))?;
     }
 
-    if ensure_httpfs && !has_httpfs {
-        let httpfs_sql = ExtensionSpec::core("httpfs").to_sql()?;
+    if needs_external_access && !has_httpfs {
+        let cache_httpfs_sql = ExtensionSpec::community("cache_httpfs")
+            .with_install(install_any)
+            .to_sql()?;
         client
-            .execute(&httpfs_sql)
-            .context("failed to load DuckDB extension `httpfs` for S3 trajectory URI")?;
+            .execute(&cache_httpfs_sql)
+            .context("failed to load DuckDB extension `cache_httpfs` for external storage URI")?;
     }
 
     Ok(())
