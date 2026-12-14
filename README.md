@@ -92,14 +92,27 @@ cargo run -p trajectory-store-server -- viewer \
 
 Run `cargo run -p trajectory-store-server -- <local|objstore|viewer> --help` to inspect all available flags for each mode.
 
-### Single-binary build (embedded frontend)
+### Single-binary release (embedded frontend + DuckDB server + web viewer)
 
-Build the frontend once and compile `trajectory-store-server` with `--features embed-frontend` to bundle `frontend/dist` directly into the binary:
+Build the frontend once and compile `trajectory-store-server` with `--features embed-frontend` to bundle the React UI (`frontend/dist`), the Axum viewer API / Lance reader, and the embedded `duckdb-objserver` orchestration into a single executable:
 
 ```bash
 (cd frontend && npm ci && npm run build)
 cargo build --release -p trajectory-store-server --features embed-frontend
 ```
+
+You can then copy and run `./target/release/trajectory-store-server` anywhere on its own — no Node.js, no `frontend/dist` directory, and no separate `duckdb-objserver` binary required:
+
+```bash
+# Start embedded duckdb-objserver + web viewer in local mode
+./target/release/trajectory-store-server local
+
+# Or with S3 object-storage backend
+./target/release/trajectory-store-server objstore \
+  --objfs-backend s3 --s3-bucket my-bucket --s3-region us-east-1 --quack-token dev-token
+```
+
+**Runtime requirement**: only the `duckdb` CLI (`v2.0.1`) needs to be available on `PATH` (or passed via `--duckdb-bin`).
 
 ## API Endpoints
 
