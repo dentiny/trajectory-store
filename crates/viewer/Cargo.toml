@@ -3,6 +3,9 @@ name = "trajectory-store-viewer"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
 description = "Harbor-style Agent Trajectory Viewer backed by duckdb-objclient and Lance ATIF datasets"
 
 [features]
