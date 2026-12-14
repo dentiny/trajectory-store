@@ -1686,6 +1686,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "duckdb-objserver"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bcd834fcd408b7fcf9be496f0337cf8a86517a0a944be1c05c2a470a8e25f74f"
+dependencies = [
+ "anyhow",
+ "clap",
+ "duckdb-cli-wrapper",
+ "duckdb-util",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "duckdb-util"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5082,9 +5098,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "duckdb-objserver",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "trajectory-store-client",
  "trajectory-store-viewer",
 ]
 

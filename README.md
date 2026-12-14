@@ -65,9 +65,24 @@ Or run the standalone viewer binary directly:
 cargo run -p trajectory-store-viewer -- --demo --listen 127.0.0.1:8080
 ```
 
-### Connect to `duckdb-objserver`
+### All-in-one mode (embedded `duckdb-objserver` + web viewer)
 
-All configuration is passed via CLI flags (grouped under `Server`, `Catalog`, and `DuckDB Client`):
+```bash
+cargo run -p trajectory-store-server -- \
+  --with-duckdb-server \
+  --objfs-backend local \
+  --objfs-local-root /tmp/duckdb-objfs \
+  --quack-listen-uri quack:127.0.0.1:9494 \
+  --quack-token dev-token \
+  --admin-listen-addr 127.0.0.1:9495 \
+  --listen 127.0.0.1:8080
+```
+
+Pass `--no-viewer` alongside `--with-duckdb-server` to run only the embedded `duckdb-objserver`.
+
+### Connect to an existing `duckdb-objserver`
+
+All configuration is passed via CLI flags (grouped under `Server`, `Catalog`, `DuckDB Client`, and `Embedded DuckDB Server`):
 
 ```bash
 cargo run -p trajectory-store-server -- \
