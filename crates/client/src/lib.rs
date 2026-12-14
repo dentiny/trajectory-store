@@ -36,4 +36,4 @@ pub use duckdb_objclient::{
     SchemaRollbackRequest,
 };
 pub use duckdb_util::{ExtensionInstallMode, ExtensionSource, ExtensionSpec};
-pub use ingest::{ImportTrajectoryRequest, ImportTrajectoryResult};
+pub use ingest::{ImportTrajectoryRequest, ImportTrajectoryResult, TrajectoryFormat};
