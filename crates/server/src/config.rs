@@ -43,16 +43,24 @@ pub struct ServerCliArgs {
     pub embedded: EmbeddedDuckdbArgs,
 
     #[command(flatten)]
-    pub object_storage: ObjectStorageArgs,
-
-    #[command(flatten)]
-    pub s3: S3Args,
+    pub obj_store_backend: ObjStoreBackendConfig,
 
     #[command(flatten)]
     pub cache_httpfs: CacheHttpfsArgs,
 
     #[command(flatten)]
     pub observability: ObservabilityArgs,
+}
+
+/// Object-storage backend configuration for the embedded `duckdb-objserver` database
+/// (`duckdb_object_storage` mount settings and S3 backend credentials when `--objfs-backend s3`).
+#[derive(Args, Debug, Clone)]
+pub struct ObjStoreBackendConfig {
+    #[command(flatten)]
+    pub mount: ObjectStorageArgs,
+
+    #[command(flatten)]
+    pub s3: S3Args,
 }
 
 /// Embedded `duckdb-objserver` runtime options (used when `--with-duckdb-server` is enabled).
@@ -115,8 +123,8 @@ impl ServerCliArgs {
                 quack_token: self.duckdb_client.quack_token.clone(),
                 quack_token_file: self.duckdb_client.quack_token_file.clone(),
             },
-            object_storage: self.object_storage.clone(),
-            s3: self.s3.clone(),
+            object_storage: self.obj_store_backend.mount.clone(),
+            s3: self.obj_store_backend.s3.clone(),
             cache_httpfs: self.cache_httpfs.clone(),
             observability: self.observability.clone(),
         };
