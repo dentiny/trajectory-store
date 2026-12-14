@@ -9,7 +9,7 @@ Agent trajectory storage, ingestion, and Harbor-style web viewer built on [`duck
 | `crates/client` | `trajectory-store-client` | Rust client library wrapping `duckdb-objclient` to ingest agent trajectories (`duckdb_agent_runs`) into DuckDB metadata and object storage / local filesystem Lance datasets. |
 | `crates/viewer` | `trajectory-store-viewer` | Axum API + static frontend server (`lib` + `bin`) that queries `agent_runs.jobs` / `agent_runs.trials` and renders ATIF trajectories and embedded Lance Blob V2 multimodal media. |
 | `crates/server` | `trajectory-store-server` | Unified server entrypoint that runs the web viewer and will optionally launch and manage `duckdb-objserver`. |
-| `frontend` | `trajectory-viewer-frontend` | React + TypeScript + Vite web UI for Harbor Catalog and ATIF Trajectory Viewer. |
+| `frontend` | `trajectory-store-frontend` | React + TypeScript + Vite web UI for Harbor Catalog and ATIF Trajectory Viewer. |
 
 ## UI Overview
 
