@@ -30,38 +30,20 @@ trajectory-viewer (Rust + Axum)
 - **Built-in Demo Mode (`--demo`)**
   - Preview the full UI locally with embedded SWE-bench and OSWorld fixtures (including inline screenshot media) without needing a running `duckdb-objserver`.
 
-## Prerequisites
+## Usage
 
-- **Rust** (1.97+) and **Cargo**
-- **Node.js** (22+) and **npm**
-- For live `duckdb-objserver` mode: **`duckdb` CLI** (`v2.0.1`) with the `quack` extension installed, plus read access to the `.lance` paths stored in `agent_runs.trials.dataset_uri` (local filesystem or S3 credentials).
-
-## Quickstart
-
-### 1. Build the frontend
+### Demo mode (no `duckdb-objserver` required)
 
 ```bash
-cd frontend
-npm install
-npm run build
+trajectory-viewer --demo --listen 127.0.0.1:8080
 ```
 
-### 2. Run in Demo mode (no `duckdb-objserver` required)
-
-```bash
-cd backend
-cargo run -- --demo --listen 127.0.0.1:8080
-```
-
-Open [http://127.0.0.1:8080](http://127.0.0.1:8080).
-
-### 3. Connect to `duckdb-objserver`
+### Connect to `duckdb-objserver`
 
 All configuration is passed via CLI flags (grouped under `Server`, `Catalog`, and `DuckDB Client`):
 
 ```bash
-cd backend
-cargo run -- \
+trajectory-viewer \
   --listen 127.0.0.1:8080 \
   --catalog objdb \
   --schema agent_runs \
@@ -69,18 +51,7 @@ cargo run -- \
   --quack-token dev-token
 ```
 
-Run `cargo run -- --help` to inspect all available flags (`--quack-token-file`, `--quack-pool-size`, `--duckdb-bin`, `--static-dir`, etc.).
-
-### Frontend development with hot reload
-
-Keep the Rust backend running on `:8080`, then start Vite in another terminal:
-
-```bash
-cd frontend
-npm run dev
-```
-
-Open [http://localhost:5173](http://localhost:5173) (Vite proxies `/api` to `http://127.0.0.1:8080`).
+Run `trajectory-viewer --help` to inspect all available flags (`--quack-token-file`, `--quack-pool-size`, `--duckdb-bin`, `--static-dir`, etc.).
 
 ## API Endpoints
 
@@ -97,28 +68,3 @@ Open [http://localhost:5173](http://localhost:5173) (Vite proxies `/api` to `htt
 | `GET /api/trials/:trial_id/trajectory` | ATIF trajectory document, decoded steps, and job-neighbor trial IDs |
 | `GET /api/trials/:trial_id/json` | Raw ATIF `raw_json` string (loaded lazily) |
 | `GET /api/trials/:trial_id/media/:field_id/:row_address?index=...` | Stream embedded Lance Blob V2 image/audio media |
-
-## Project Layout
-
-```text
-trajectory-viewer/
-├── backend/
-│   ├── Cargo.toml
-│   ├── demo_data.json             # Embedded fixtures for --demo mode
-│   ├── sql/
-│   │   ├── trial_summaries.sql    # Trial summary CTE over agent_runs.trials
-│   │   ├── job_summaries.sql      # Job summary, status & cache-usage CTE
-│   │   └── list_tasks.sql         # Task-level aggregation query
-│   └── src/
-│       ├── config.rs              # Grouped CLI args (ServerArgs, CatalogArgs, DuckdbClientArgs)
-│       ├── catalog.rs             # CatalogBackend trait + QuackCatalog (AsyncQuackClient)
-│       ├── demo.rs                # DemoCatalog implementation
-│       ├── lance_reader.rs        # Lance ATIF step decoder & Blob V2 media reader
-│       ├── models.rs              # Shared API response & filter types
-│       ├── routes.rs              # Axum HTTP handlers
-│       └── main.rs                # Server bootstrap & static asset serving
-└── frontend/
-    └── src/
-        ├── styles/                # Harbor & ATIF stylesheets
-        └── components/            # HarborCatalog, JobStatus, JobEvaluations, AtifViewer, MarkdownContent
-```
