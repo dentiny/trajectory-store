@@ -5066,7 +5066,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "trajectory-viewer"
+name = "trajectory-store-client"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "duckdb-objclient",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "trajectory-store-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "trajectory-store-viewer",
+]
+
+[[package]]
+name = "trajectory-store-viewer"
 version = "0.1.0"
 dependencies = [
  "anyhow",

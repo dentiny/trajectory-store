@@ -1,10 +1,17 @@
-[package]
-name = "trajectory-viewer"
+[workspace]
+resolver = "3"
+members = [
+    "crates/client",
+    "crates/viewer",
+    "crates/server",
+]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
-description = "Harbor-style Agent Trajectory Viewer backed by duckdb-objclient and Lance ATIF datasets"
+license = "MIT"
 
-[dependencies]
+[workspace.dependencies]
 anyhow = "1.0"
 arrow-array = { version = "58.4", default-features = false }
 arrow-cast = "58.4"
@@ -24,3 +31,6 @@ tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
+
+trajectory-store-client = { path = "crates/client" }
+trajectory-store-viewer = { path = "crates/viewer" }

@@ -1,6 +1,15 @@
-# trajectory-viewer
+# trajectory-store
 
-A Harbor-style Agent Trajectory Viewer that connects to [`duckdb-objserver`](https://github.com/dentiny/duckdb-objserver) via [`duckdb-objclient`](https://crates.io/crates/duckdb-objclient) to browse [`duckdb_agent_runs`](https://github.com/dentiny/duckdb_agent_runs) metadata (`agent_runs.jobs` / `agent_runs.trials`) and renders each trial's ATIF trajectory and embedded multimodal media directly from its Lance dataset (`dataset_uri`).
+Agent trajectory storage, ingestion, and Harbor-style web viewer built on [`duckdb-objserver`](https://github.com/dentiny/duckdb-objserver), [`duckdb-objclient`](https://crates.io/crates/duckdb-objclient), [`duckdb_agent_runs`](https://github.com/dentiny/duckdb_agent_runs), and Lance ATIF datasets.
+
+## Workspace Layout
+
+| Path | Package | Purpose |
+| --- | --- | --- |
+| `crates/client` | `trajectory-store-client` | Rust client library wrapping `duckdb-objclient` to ingest agent trajectories (`duckdb_agent_runs`) into DuckDB metadata and object storage / local filesystem Lance datasets. |
+| `crates/viewer` | `trajectory-store-viewer` | Axum API + static frontend server (`lib` + `bin`) that queries `agent_runs.jobs` / `agent_runs.trials` and renders ATIF trajectories and embedded Lance Blob V2 multimodal media. |
+| `crates/server` | `trajectory-store-server` | Unified server entrypoint that runs the web viewer and will optionally launch and manage `duckdb-objserver`. |
+| `frontend` | `trajectory-viewer-frontend` | React + TypeScript + Vite web UI for Harbor Catalog and ATIF Trajectory Viewer. |
 
 ## UI Overview
 
@@ -27,15 +36,19 @@ Clicking any trial opens its ATIF trajectory loaded directly from the trial's `.
 ## Architecture
 
 ```text
+Agent Harness / Ingestor
+  └── trajectory-store-client ──quack──► duckdb-objserver (duckdb_agent_runs)
+                                           ├── Metadata (agent_runs.jobs / trials)
+                                           └── ATIF Lance datasets (FS / S3)
+
 Browser (React + TypeScript)
   │  Harbor Catalog (Jobs / Tasks / Trials) + ATIF Trajectory Viewer
   ▼  HTTP JSON & Media
-trajectory-viewer (Rust + Axum)
+trajectory-store-server / trajectory-store-viewer (Rust + Axum)
   ├── Metadata Queries ──► duckdb-objclient (AsyncQuackClient) ──quack──► duckdb-objserver
   └── ATIF & Media     ──► lance crate ─────────────────────────FS/S3───► <dataset_uri>.lance
 ```
 
-- **Client-only**: `trajectory-viewer` does not manage or host `duckdb-objserver`. Point it at an existing `duckdb-objserver` Quack endpoint using CLI flags.
 - **Zero-copy trajectory storage**: DuckDB holds queryable Harbor job/trial metadata and each trial's `dataset_uri`; steps, `raw_json`, and Blob V2 images/audio are loaded on demand from the referenced `.lance` dataset.
 
 ## Usage
@@ -43,7 +56,13 @@ trajectory-viewer (Rust + Axum)
 ### Demo mode (no `duckdb-objserver` required)
 
 ```bash
-trajectory-viewer --demo --listen 127.0.0.1:8080
+cargo run -p trajectory-store-server -- --demo --listen 127.0.0.1:8080
+```
+
+Or run the standalone viewer binary directly:
+
+```bash
+cargo run -p trajectory-store-viewer -- --demo --listen 127.0.0.1:8080
 ```
 
 ### Connect to `duckdb-objserver`
@@ -51,7 +70,7 @@ trajectory-viewer --demo --listen 127.0.0.1:8080
 All configuration is passed via CLI flags (grouped under `Server`, `Catalog`, and `DuckDB Client`):
 
 ```bash
-trajectory-viewer \
+cargo run -p trajectory-store-server -- \
   --listen 127.0.0.1:8080 \
   --catalog objdb \
   --schema agent_runs \
@@ -59,7 +78,7 @@ trajectory-viewer \
   --quack-token dev-token
 ```
 
-Run `trajectory-viewer --help` to inspect all available flags (`--quack-token-file`, `--quack-pool-size`, `--duckdb-bin`, `--static-dir`, etc.).
+Run `cargo run -p trajectory-store-server -- --help` to inspect all available flags (`--quack-token-file`, `--quack-pool-size`, `--duckdb-bin`, `--static-dir`, etc.).
 
 ## API Endpoints
 
