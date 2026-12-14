@@ -73,7 +73,14 @@ impl QuackCatalog {
         limit: u64,
     ) -> Result<Page<T>> {
         let rows = self.client.query_json_params(sql, params).await?;
-        let total = rows.first().and_then(|r| r["__total"].as_u64()).unwrap_or(0);
+        let total = rows
+            .first()
+            .and_then(|r| {
+                r["__total"]
+                    .as_u64()
+                    .or_else(|| r["__total"].as_str().and_then(|s| s.parse().ok()))
+            })
+            .unwrap_or(0);
         let items = rows
             .into_iter()
             .map(serde_json::from_value)

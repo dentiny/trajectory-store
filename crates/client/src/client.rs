@@ -1,10 +1,7 @@
 use anyhow::{Context, Result};
-use duckdb_objclient::{
-    AsyncQuackClient, ConnectionMode, QuackClient, SchemaEvolveRequest, SchemaRollbackRequest,
-};
-use duckdb_util::{install_and_load_sql, quote_ident, validate_non_empty};
+use duckdb_objclient::{AsyncQuackClient, SchemaEvolveRequest, SchemaRollbackRequest};
 
-use crate::config::{SessionOptions, TrajectoryStoreClientConfig};
+use crate::config::TrajectoryStoreClientConfig;
 use crate::ingest::{ImportTrajectoryRequest, ImportTrajectoryResult};
 
 /// Client for ingesting agent trajectories into a `duckdb-objserver` instance
@@ -12,43 +9,44 @@ use crate::ingest::{ImportTrajectoryRequest, ImportTrajectoryResult};
 #[derive(Clone)]
 pub struct TrajectoryStoreClient {
     client: AsyncQuackClient,
-    session: SessionOptions,
+    default_failure_cleanup: Option<bool>,
 }
 
 impl TrajectoryStoreClient {
     /// Connect to `duckdb-objserver` using a unified [`TrajectoryStoreClientConfig`].
     ///
-    /// When `config.pool.connection_mode` is [`ConnectionMode::Eager`], this also
-    /// initializes the configured catalog and extensions immediately so missing
-    /// extensions fail fast.
+    /// Configures `duckdb-objclient`'s connection pool so each physical session automatically
+    /// runs `USE <catalog>` (when set), installs/loads configured extensions, and applies any
+    /// default `agent_runs_failure_cleanup` setting once on connect (and again on reconnect).
     pub async fn connect(config: TrajectoryStoreClientConfig) -> Result<Self> {
         config.validate()?;
-        let eager = config.pool.connection_mode == ConnectionMode::Eager;
-        let client = AsyncQuackClient::connect_with_pool(config.quack, config.pool)
+        let mut pool = config.pool;
+        if let Some(enabled) = config.failure_cleanup {
+            let prev_hook = pool.on_connect.clone();
+            pool = pool.with_on_connect(move |q| {
+                if let Some(hook) = &prev_hook {
+                    hook(q)?;
+                }
+                q.execute(&format!("SET agent_runs_failure_cleanup = {enabled};"))
+                    .context("failed to configure agent_runs_failure_cleanup")
+            });
+        }
+
+        let client = AsyncQuackClient::connect_with_pool(config.quack, pool)
             .await
             .context("failed to connect to duckdb-objserver")?;
-        let store = Self {
+        Ok(Self {
             client,
-            session: config.session,
-        };
-        if eager {
-            store.init_extensions().await?;
-        }
-        Ok(store)
+            default_failure_cleanup: config.failure_cleanup,
+        })
     }
 
-    /// Wrap an existing [`AsyncQuackClient`] with default [`SessionOptions`].
+    /// Wrap an existing [`AsyncQuackClient`].
     pub fn new(client: AsyncQuackClient) -> Self {
         Self {
             client,
-            session: SessionOptions::default(),
+            default_failure_cleanup: None,
         }
-    }
-
-    /// Wrap an existing [`AsyncQuackClient`] with explicit [`SessionOptions`].
-    pub fn from_client(client: AsyncQuackClient, session: SessionOptions) -> Result<Self> {
-        session.validate()?;
-        Ok(Self { client, session })
     }
 
     /// Borrow the underlying [`AsyncQuackClient`].
@@ -56,17 +54,13 @@ impl TrajectoryStoreClient {
         &self.client
     }
 
-    /// Borrow the active [`SessionOptions`].
-    pub fn session_options(&self) -> &SessionOptions {
-        &self.session
-    }
-
-    /// Run `USE <catalog>` (if configured) and install + load all configured extensions.
-    pub async fn init_extensions(&self) -> Result<()> {
-        let session = self.session.clone();
+    /// Run `CALL migrate_agent_runs_schema();` against the active catalog to initialize or
+    /// upgrade the `agent_runs` schema on attached catalogs (requires `agent_runs >= 0.2.2`).
+    pub async fn migrate_schema(&self) -> Result<()> {
         self.client
-            .with_client(move |q| prepare_session(q, &session))
+            .execute("CALL migrate_agent_runs_schema();")
             .await
+            .context("failed to execute CALL migrate_agent_runs_schema()")
     }
 
     /// Import trajectories into DuckDB metadata (`agent_runs.jobs` / `agent_runs.trials`)
@@ -79,37 +73,35 @@ impl TrajectoryStoreClient {
         request: &ImportTrajectoryRequest,
     ) -> Result<ImportTrajectoryResult> {
         let call_sql = request.to_sql()?;
-        let failure_cleanup = request.failure_cleanup.or(self.session.failure_cleanup);
-        let session = self.session.clone();
+        let per_call_cleanup = request.failure_cleanup;
+        let default_cleanup = self.default_failure_cleanup;
 
         self.client
             .with_client(move |q| {
-                prepare_session(q, &session)?;
-                if let Some(enabled) = failure_cleanup {
+                if let Some(enabled) = per_call_cleanup {
                     q.execute(&format!("SET agent_runs_failure_cleanup = {enabled};"))
                         .context("failed to configure agent_runs_failure_cleanup")?;
                 }
-                q.with_transaction(|tx| {
+                let result = q.with_transaction(|tx| {
                     let row: Option<ImportTrajectoryResult> = tx
                         .query_optional(&call_sql)
                         .context("failed to execute CALL ingest_agent_run")?;
                     row.ok_or_else(|| {
                         anyhow::anyhow!("CALL ingest_agent_run returned no summary row")
                     })
-                })
+                });
+                if per_call_cleanup.is_some() {
+                    let restore = default_cleanup.unwrap_or(true);
+                    let _ = q.execute(&format!("SET agent_runs_failure_cleanup = {restore};"));
+                }
+                result
             })
             .await
     }
 
     /// Apply a versioned schema evolution using the `duck_schema` extension.
     pub async fn schema_evolve(&self, req: SchemaEvolveRequest) -> Result<Vec<serde_json::Value>> {
-        let session = self.session.clone();
-        self.client
-            .with_client(move |q| {
-                prepare_session(q, &session)?;
-                q.schema_evolve(&req)
-            })
-            .await
+        self.client.schema_evolve(req).await
     }
 
     /// Roll back one or more schema versions using the `duck_schema` extension.
@@ -117,13 +109,7 @@ impl TrajectoryStoreClient {
         &self,
         req: SchemaRollbackRequest,
     ) -> Result<Vec<serde_json::Value>> {
-        let session = self.session.clone();
-        self.client
-            .with_client(move |q| {
-                prepare_session(q, &session)?;
-                q.schema_rollback(&req)
-            })
-            .await
+        self.client.schema_rollback(req).await
     }
 
     /// Run a lightweight connectivity check against `duckdb-objserver`.
@@ -135,22 +121,4 @@ impl TrajectoryStoreClient {
     pub async fn close(&self) -> Result<()> {
         self.client.close().await
     }
-}
-
-fn prepare_session(client: &mut QuackClient, session: &SessionOptions) -> Result<()> {
-    if let Some(catalog) = &session.catalog {
-        validate_non_empty(catalog, "catalog")?;
-        client
-            .execute(&format!("USE {};", quote_ident(catalog)))
-            .with_context(|| format!("failed to select catalog `{catalog}`"))?;
-    }
-
-    for ext in &session.extensions {
-        let sql = install_and_load_sql(ext)?;
-        client
-            .execute(&sql)
-            .with_context(|| format!("failed to install/load DuckDB extension `{}`", ext.name))?;
-    }
-
-    Ok(())
 }

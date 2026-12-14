@@ -1,18 +1,8 @@
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-
 use anyhow::{Context, Result};
-use duckdb_objserver::admin;
-use duckdb_objserver::runner::ObjServer;
-use tokio::net::TcpListener;
+use duckdb_objserver::ManagedObjServer;
 use tokio::sync::watch;
-use trajectory_store_client::{
-    QuackPoolConfig, TrajectoryStoreClient, TrajectoryStoreClientConfig,
-};
 
 use crate::config::{EmbeddedRunPlan, ServerCliArgs, ServerCommand};
-
-const PROCESS_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Run `trajectory-store-server` according to the selected subcommand.
 pub async fn run(args: ServerCliArgs) -> Result<()> {
@@ -41,112 +31,46 @@ pub async fn run(args: ServerCliArgs) -> Result<()> {
 }
 
 async fn run_embedded(plan: EmbeddedRunPlan) -> Result<()> {
-    let obj_cfg = plan.objserver_config;
-    let admin_addr = obj_cfg.admin_listen_addr;
-    let checkpoint_interval = obj_cfg.checkpoint_interval;
-
-    let server = tokio::task::spawn_blocking(move || ObjServer::start(&obj_cfg))
+    let mut objserver = ManagedObjServer::start(plan.objserver_config)
         .await
-        .context("duckdb-objserver startup task panicked")??;
-    let shared = Arc::new(Mutex::new(Some(server)));
-
-    let admin_handle = if let Some(addr) = admin_addr {
-        let listener = TcpListener::bind(addr)
-            .await
-            .with_context(|| format!("failed to bind admin HTTP listener on {addr}"))?;
-        tracing::info!(%addr, "duckdb-objserver admin HTTP listening (/healthz, /metrics)");
-        Some(tokio::spawn(admin::serve(listener, Arc::clone(&shared))))
-    } else {
-        None
-    };
-
-    let viewer_args = plan.viewer_args;
-
-    if !plan.skip_init_extensions {
-        init_store_extensions(&viewer_args).await?;
-    }
+        .context("failed to start embedded duckdb-objserver")?;
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let mut viewer_handle = if !plan.no_viewer {
+    let mut viewer_handle = plan.viewer_args.map(|viewer_args| {
         let mut rx = shutdown_rx.clone();
-        Some(tokio::spawn(async move {
+        tokio::spawn(async move {
             trajectory_store_viewer::serve_with_shutdown(viewer_args, async move {
                 let _ = rx.changed().await;
             })
             .await
-        }))
-    } else {
-        None
-    };
-
-    let mut poll = tokio::time::interval(PROCESS_POLL_INTERVAL);
-    poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    poll.tick().await;
-
-    let mut checkpoint_timer = checkpoint_interval.map(|d| {
-        let mut t = tokio::time::interval(d);
-        t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        t
+        })
     });
-    if let Some(timer) = checkpoint_timer.as_mut() {
-        timer.tick().await;
-    }
 
     let shutdown = wait_for_shutdown_signal();
     tokio::pin!(shutdown);
 
-    let run_result: Result<()> = loop {
-        tokio::select! {
-            sig = &mut shutdown => {
-                match sig {
-                    Ok(name) => tracing::info!(signal = name, "received shutdown signal"),
-                    Err(err) => break Err(err),
+    let run_result: Result<()> = tokio::select! {
+        sig = &mut shutdown => {
+            match sig {
+                Ok(name) => {
+                    tracing::info!(signal = name, "received shutdown signal");
+                    Ok(())
                 }
-                break Ok(());
-            }
-            viewer_res = join_viewer(viewer_handle.as_mut()) => {
-                viewer_handle = None;
-                match viewer_res {
-                    Ok(Ok(())) => {
-                        tracing::info!("trajectory-store-viewer exited");
-                        break Ok(());
-                    }
-                    Ok(Err(err)) => break Err(err.context("trajectory-store-viewer failed")),
-                    Err(err) => break Err(anyhow::anyhow!("trajectory-store-viewer task panicked: {err}")),
-                }
-            }
-            _ = poll.tick() => {
-                let exited = {
-                    let mut guard = shared.lock().expect("server mutex poisoned");
-                    match guard.as_mut() {
-                        Some(srv) => srv.try_wait()?,
-                        None => None,
-                    }
-                };
-                if let Some(status) = exited {
-                    break Err(anyhow::anyhow!(
-                        "embedded duckdb-objserver process exited unexpectedly with status {status}"
-                    ));
-                }
-            }
-            _ = next_checkpoint_tick(checkpoint_timer.as_mut()) => {
-                let shared_for_cp = Arc::clone(&shared);
-                let cp_res = tokio::task::spawn_blocking(move || {
-                    let mut guard = shared_for_cp.lock().expect("server mutex poisoned");
-                    match guard.as_mut() {
-                        Some(srv) => srv.checkpoint(),
-                        None => Ok(()),
-                    }
-                })
-                .await
-                .context("periodic checkpoint task panicked")?;
-                if let Err(err) = cp_res {
-                    tracing::warn!(error = %err, "periodic checkpoint failed");
-                } else {
-                    tracing::info!("periodic checkpoint completed");
-                }
+                Err(err) => Err(err),
             }
         }
+        viewer_res = join_viewer(viewer_handle.as_mut()) => {
+            viewer_handle = None;
+            match viewer_res {
+                Ok(Ok(())) => {
+                    tracing::info!("trajectory-store-viewer exited");
+                    Ok(())
+                }
+                Ok(Err(err)) => Err(err.context("trajectory-store-viewer failed")),
+                Err(err) => Err(anyhow::anyhow!("trajectory-store-viewer task panicked: {err}")),
+            }
+        }
+        obj_res = objserver.wait_exit() => obj_res,
     };
 
     // 1. Stop the web viewer first so in-flight HTTP queries finish before DuckDB shuts down.
@@ -160,48 +84,11 @@ async fn run_embedded(plan: EmbeddedRunPlan) -> Result<()> {
         }
     }
 
-    // 2. Stop admin HTTP listener.
-    if let Some(handle) = admin_handle {
-        handle.abort();
-    }
-
-    // 3. Gracefully shut down duckdb-objserver (quack_stop -> CHECKPOINT -> DETACH -> exit).
-    let shutdown_res = tokio::task::spawn_blocking(move || {
-        let server = shared.lock().expect("server mutex poisoned").take();
-        if let Some(srv) = server {
-            srv.shutdown()
-        } else {
-            Ok(())
-        }
-    })
-    .await
-    .context("duckdb-objserver shutdown task panicked")?;
+    // 2. Gracefully shut down embedded duckdb-objserver (stop_quack -> CHECKPOINT -> DETACH -> exit).
+    let shutdown_res = objserver.shutdown().await;
 
     run_result?;
     shutdown_res
-}
-
-async fn init_store_extensions(
-    viewer_args: &trajectory_store_viewer::config::CliArgs,
-) -> Result<()> {
-    let quack_cfg = viewer_args.duckdb_client.build_client_config()?;
-    let mut store_cfg = TrajectoryStoreClientConfig::new(quack_cfg)
-        .with_pool(QuackPoolConfig::default().with_max_size(1));
-    if viewer_args.catalog.catalog.is_empty() {
-        store_cfg = store_cfg.without_catalog();
-    } else {
-        store_cfg = store_cfg.with_catalog(viewer_args.catalog.catalog.clone());
-    }
-
-    tracing::info!(
-        catalog = %viewer_args.catalog.catalog,
-        "initializing agent_runs, duck_schema, and cache_httpfs on embedded duckdb-objserver"
-    );
-    let client = TrajectoryStoreClient::connect(store_cfg)
-        .await
-        .context("failed to initialize extensions on embedded duckdb-objserver")?;
-    client.close().await?;
-    Ok(())
 }
 
 async fn join_viewer(
@@ -210,15 +97,6 @@ async fn join_viewer(
     match handle {
         Some(h) => h.await,
         None => std::future::pending().await,
-    }
-}
-
-async fn next_checkpoint_tick(timer: Option<&mut tokio::time::Interval>) {
-    match timer {
-        Some(t) => {
-            t.tick().await;
-        }
-        None => std::future::pending::<()>().await,
     }
 }
 

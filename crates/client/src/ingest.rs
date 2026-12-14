@@ -99,25 +99,8 @@ pub struct ImportTrajectoryResult {
     pub job_id: String,
     pub job_name: String,
     /// Number of trials ingested (DuckDB JSON output may encode `BIGINT` as a string or integer).
-    #[serde(deserialize_with = "deserialize_u64_or_str")]
+    #[serde(deserialize_with = "duckdb_util::json::u64_or_str")]
     pub trials_ingested: u64,
-}
-
-fn deserialize_u64_or_str<'de, D>(deserializer: D) -> std::result::Result<u64, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum U64OrStr {
-        Int(u64),
-        Str(String),
-    }
-
-    match U64OrStr::deserialize(deserializer)? {
-        U64OrStr::Int(v) => Ok(v),
-        U64OrStr::Str(s) => s.parse::<u64>().map_err(serde::de::Error::custom),
-    }
 }
 
 #[cfg(test)]
