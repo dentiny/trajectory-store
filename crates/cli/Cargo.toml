@@ -1,0 +1,26 @@
+[package]
+name = "trajectory-store-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+description = "CLI for importing agent trajectory directories into a running trajectory-store / duckdb-objserver"
+keywords = ["duckdb", "trajectory", "agent", "atif", "cli"]
+categories = ["command-line-utilities", "database"]
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+duckdb-objclient.workspace = true
+duckdb-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+trajectory-store-client.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
