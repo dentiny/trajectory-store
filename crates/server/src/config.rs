@@ -7,6 +7,7 @@ use duckdb_objserver::config::{
     ObjectStorageArgs, ObservabilityArgs, QuackArgs as ObjServerQuackArgs, S3Args, S3AuthMode,
     ServerConfig,
 };
+use duckdb_util::{ExtensionInstallMode, ExtensionSpec};
 use trajectory_store_viewer::config::{
     CatalogArgs, CliArgs as ViewerCliArgs, DuckdbClientArgs, ServerArgs,
 };
@@ -45,9 +46,7 @@ pub enum ServerCommand {
 /// Resolved runtime parameters for an embedded `duckdb-objserver` run (`local` or `objstore`).
 pub struct EmbeddedRunPlan {
     pub objserver_config: ServerConfig,
-    pub viewer_args: ViewerCliArgs,
-    pub no_viewer: bool,
-    pub skip_init_extensions: bool,
+    pub viewer_args: Option<ViewerCliArgs>,
 }
 
 /// Arguments for `trajectory-store-server local`.
@@ -97,10 +96,6 @@ pub struct LocalArgs {
     /// Run `FORCE INSTALL` before `LOAD` for extensions.
     #[arg(long, default_value_t = false)]
     pub install_extensions: bool,
-
-    /// Skip initializing `agent_runs` / `duck_schema` / `cache_httpfs` extensions on startup.
-    #[arg(long, default_value_t = false)]
-    pub skip_init_extensions: bool,
 }
 
 impl LocalArgs {
@@ -155,9 +150,10 @@ impl LocalArgs {
             cache_httpfs: empty_cache_httpfs_args(),
             observability,
         };
-        let objserver_config = ServerConfig::from_cli(obj_cli)?;
+        let objserver_config =
+            with_store_extensions(ServerConfig::from_cli(obj_cli)?, self.install_extensions);
 
-        let viewer_args = ViewerCliArgs {
+        let viewer_args = (!self.no_viewer).then_some(ViewerCliArgs {
             server: ServerArgs {
                 listen: self.listen,
                 demo: false,
@@ -177,13 +173,11 @@ impl LocalArgs {
                 extension_dir: self.extension_dir,
                 install_extensions: self.install_extensions,
             },
-        };
+        });
 
         Ok(EmbeddedRunPlan {
             objserver_config,
             viewer_args,
-            no_viewer: self.no_viewer,
-            skip_init_extensions: self.skip_init_extensions,
         })
     }
 }
@@ -243,24 +237,25 @@ impl ObjstoreArgs {
             cache_httpfs: self.cache_httpfs,
             observability,
         };
-        let objserver_config = ServerConfig::from_cli(obj_cli)?;
+        let objserver_config = with_store_extensions(
+            ServerConfig::from_cli(obj_cli)?,
+            self.duckdb_client.install_extensions,
+        );
 
         let mut duckdb_client = self.duckdb_client;
         if duckdb_client.quack_endpoint.is_none() {
             duckdb_client.quack_endpoint = Some(self.embedded.quack_listen_uri);
         }
 
-        let viewer_args = ViewerCliArgs {
+        let viewer_args = (!self.no_viewer).then_some(ViewerCliArgs {
             server: self.server,
             catalog: self.catalog,
             duckdb_client,
-        };
+        });
 
         Ok(EmbeddedRunPlan {
             objserver_config,
             viewer_args,
-            no_viewer: self.no_viewer,
-            skip_init_extensions: self.embedded.skip_init_extensions,
         })
     }
 }
@@ -299,10 +294,22 @@ pub struct EmbeddedDuckdbArgs {
     /// Optional DuckDB worker thread count on the embedded server.
     #[arg(long)]
     pub threads: Option<usize>,
+}
 
-    /// Skip initializing `agent_runs` / `duck_schema` / `cache_httpfs` extensions on startup.
-    #[arg(long, default_value_t = false)]
-    pub skip_init_extensions: bool,
+fn with_store_extensions(mut cfg: ServerConfig, install_extensions: bool) -> ServerConfig {
+    let mode = if install_extensions {
+        ExtensionInstallMode::ForceInstall
+    } else {
+        ExtensionInstallMode::LoadOnly
+    };
+    let already_has_cache_httpfs = cfg
+        .extension_specs()
+        .iter()
+        .any(|spec| spec.name == "cache_httpfs");
+    if !already_has_cache_httpfs {
+        cfg = cfg.with_extension(ExtensionSpec::community("cache_httpfs").install_mode(mode));
+    }
+    cfg.with_extension(ExtensionSpec::community("agent_runs").install_mode(mode))
 }
 
 fn empty_s3_args() -> S3Args {

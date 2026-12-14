@@ -1659,9 +1659,9 @@ dependencies = [
 
 [[package]]
 name = "duckdb-cli-wrapper"
-version = "0.2.2"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a797907da31e042a09495e9e11a06fbc5d84ebaaac089431d5914b0c59cd44ed"
+checksum = "619be61b3ea2ab4daef0f461e6d4139750c4c45fb34bbd9cc4d109766cf0dad8"
 dependencies = [
  "duckdb-util",
  "serde",
@@ -1670,9 +1670,9 @@ dependencies = [
 
 [[package]]
 name = "duckdb-objclient"
-version = "0.2.2"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6b09ef9ffdda2c0a768ca59a72fa5e4e9998b3d49c9224d667a8098866b78a1"
+checksum = "10a45bae7cc19c1178fe9ca74a656c1108586dd630f72bf1f1ee0cff4aaad554"
 dependencies = [
  "anyhow",
  "clap",
@@ -1687,9 +1687,9 @@ dependencies = [
 
 [[package]]
 name = "duckdb-objserver"
-version = "0.2.2"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bcd834fcd408b7fcf9be496f0337cf8a86517a0a944be1c05c2a470a8e25f74f"
+checksum = "40a0d8fcbb695a4d5404c355d89bb22c51ea3c4c81f43eb8897c4a1ca732ee28"
 dependencies = [
  "anyhow",
  "clap",
@@ -1703,9 +1703,12 @@ dependencies = [
 
 [[package]]
 name = "duckdb-util"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38d260cdf7f26207f5fcdf65f835d510da8504d8cf8f28cd9cb1dbc65a9d6a28"
+checksum = "a7b2cd3c1ce28b83bf4266bbbb70c508c9b1b814b0f2598a39be067611afc228"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "dyn-clone"
@@ -5135,6 +5138,7 @@ dependencies = [
  "clap",
  "duckdb-objclient",
  "duckdb-objserver",
+ "duckdb-util",
  "reqwest",
  "serde_json",
  "tempfile",
