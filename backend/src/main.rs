@@ -1,5 +1,6 @@
 mod catalog;
 mod config;
+mod demo;
 mod lance_reader;
 mod models;
 mod routes;
@@ -16,8 +17,9 @@ use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
 
-use crate::catalog::{CatalogBackend, DemoCatalog, QuackCatalog};
+use crate::catalog::{CatalogBackend, QuackCatalog};
 use crate::config::CliArgs;
+use crate::demo::DemoCatalog;
 use crate::models::AppInfo;
 use crate::routes::{AppState, api_router};
 
@@ -38,7 +40,7 @@ async fn main() -> Result<()> {
         (
             Arc::new(DemoCatalog::new()),
             AppInfo {
-                mode: "demo".into(),
+                mode: "demo",
                 catalog: args.catalog.catalog.clone(),
                 schema: args.catalog.schema.clone(),
                 endpoint: None,
@@ -63,7 +65,7 @@ async fn main() -> Result<()> {
         (
             Arc::new(QuackCatalog::new(client, jobs_table, trials_table)),
             AppInfo {
-                mode: "quack".into(),
+                mode: "quack",
                 catalog: args.catalog.catalog.clone(),
                 schema: args.catalog.schema.clone(),
                 endpoint: args.duckdb_client.quack_endpoint.clone(),

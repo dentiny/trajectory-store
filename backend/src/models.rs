@@ -5,7 +5,7 @@ use serde_json::Value;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AppInfo {
-    pub mode: String,
+    pub mode: &'static str,
     pub catalog: String,
     pub schema: String,
     pub endpoint: Option<String>,
@@ -19,17 +19,9 @@ pub struct Page<T> {
 }
 
 impl<T> Page<T> {
-    pub fn from_items(items: Vec<T>, total: u64, page_size: u64) -> Self {
-        let total_pages = if total == 0 {
-            1
-        } else {
-            total.div_ceil(page_size.max(1))
-        };
-        Self {
-            items,
-            total,
-            total_pages,
-        }
+    pub fn new(items: Vec<T>, total: u64, page_size: u64) -> Self {
+        let total_pages = total.div_ceil(page_size.max(1)).max(1);
+        Self { items, total, total_pages }
     }
 }
 
@@ -49,7 +41,8 @@ pub struct ResultMetric {
     pub value: Value,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct JobSummary {
     pub job_id: String,
     pub job_name: String,
@@ -86,7 +79,8 @@ pub struct JobDetail {
     pub result: Value,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TaskSummary {
     pub task_name: Option<String>,
     pub source: Option<String>,
@@ -107,7 +101,8 @@ pub struct TaskSummary {
     pub exception_types: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TrialSummary {
     pub trial_id: String,
     pub job_id: String,
