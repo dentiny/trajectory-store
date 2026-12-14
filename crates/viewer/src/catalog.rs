@@ -66,13 +66,21 @@ impl QuackCatalog {
         )
     }
 
+    async fn query_rows(&self, sql: String, params: Vec<SqlParam>) -> Result<Vec<Value>> {
+        match self.client.query_json_params(sql, params).await {
+            Ok(rows) => Ok(rows),
+            Err(err) if is_missing_catalog_table(&err) => Ok(Vec::new()),
+            Err(err) => Err(err),
+        }
+    }
+
     async fn query_page<T: DeserializeOwned>(
         &self,
         sql: String,
         params: Vec<SqlParam>,
         limit: u64,
     ) -> Result<Page<T>> {
-        let rows = self.client.query_json_params(sql, params).await?;
+        let rows = self.query_rows(sql, params).await?;
         let total = rows
             .first()
             .and_then(|r| {
@@ -87,6 +95,13 @@ impl QuackCatalog {
             .collect::<std::result::Result<Vec<T>, _>>()?;
         Ok(Page::new(items, total, limit))
     }
+}
+
+/// Returns true when DuckDB reports that the `agent_runs` schema or `jobs`/`trials` tables
+/// have not been created yet on a fresh, empty database.
+fn is_missing_catalog_table(err: &anyhow::Error) -> bool {
+    let msg = format!("{err:#}");
+    msg.contains("Catalog Error:") && msg.contains("does not exist")
 }
 
 #[derive(Default)]
@@ -229,7 +244,7 @@ impl CatalogBackend for QuackCatalog {
             where_sql = w.sql(),
             dir = sort_dir(&f.sort_order, false),
         );
-        let rows = self.client.query_json_params(sql, w.params).await?;
+        let rows = self.query_rows(sql, w.params).await?;
         let total = rows.first().and_then(|r| r["__total"].as_u64()).unwrap_or(0);
         let items = rows.into_iter().map(decode_job).collect::<Result<Vec<_>>>()?;
         Ok(Page::new(items, total, limit))
@@ -245,8 +260,7 @@ impl CatalogBackend for QuackCatalog {
                 cte = self.job_cte()
             );
             let opts = self
-                .client
-                .query_json(sql)
+                .query_rows(sql, Vec::new())
                 .await?
                 .into_iter()
                 .map(|r| FilterOption {
@@ -270,8 +284,7 @@ impl CatalogBackend for QuackCatalog {
             jobs = self.jobs_table,
         );
         let rows = self
-            .client
-            .query_json_params(sql, vec![SqlParam::from(job_id.to_owned())])
+            .query_rows(sql, vec![SqlParam::from(job_id.to_owned())])
             .await?;
         let Some(row) = rows.into_iter().next() else {
             return Ok(None);
@@ -342,8 +355,7 @@ impl CatalogBackend for QuackCatalog {
                 cte = self.trial_cte()
             );
             let opts = self
-                .client
-                .query_json_params(sql, vec![SqlParam::from(job_id.to_owned())])
+                .query_rows(sql, vec![SqlParam::from(job_id.to_owned())])
                 .await?
                 .into_iter()
                 .map(|r| {
@@ -403,8 +415,7 @@ impl CatalogBackend for QuackCatalog {
             cte = self.trial_cte()
         );
         let rows = self
-            .client
-            .query_json_params(sql, vec![SqlParam::from(trial_id.to_owned())])
+            .query_rows(sql, vec![SqlParam::from(trial_id.to_owned())])
             .await?;
         rows.into_iter().next().map(serde_json::from_value).transpose().map_err(Into::into)
     }
@@ -420,8 +431,7 @@ impl CatalogBackend for QuackCatalog {
             cte = self.trial_cte()
         );
         let ids: Vec<String> = self
-            .client
-            .query_json_params(sql, vec![SqlParam::from(job_id.to_owned())])
+            .query_rows(sql, vec![SqlParam::from(job_id.to_owned())])
             .await?
             .into_iter()
             .filter_map(|r| r["trial_id"].as_str().map(ToOwned::to_owned))
