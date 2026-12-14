@@ -5121,7 +5121,7 @@ dependencies = [
 
 [[package]]
 name = "trajectory-store-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -5137,7 +5137,7 @@ dependencies = [
 
 [[package]]
 name = "trajectory-store-client"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "duckdb-objclient",
@@ -5148,7 +5148,7 @@ dependencies = [
 
 [[package]]
 name = "trajectory-store-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -5167,7 +5167,7 @@ dependencies = [
 
 [[package]]
 name = "trajectory-store-viewer"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "arrow-array",
