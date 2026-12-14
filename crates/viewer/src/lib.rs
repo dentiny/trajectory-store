@@ -7,7 +7,7 @@ pub mod lance_reader;
 pub mod models;
 pub mod routes;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -121,17 +121,37 @@ where
     Ok(())
 }
 
+/// Relative path from this crate (`crates/viewer`) to the built Vite frontend directory.
+pub const FRONTEND_DIST_REL: &str = "../../frontend/dist";
+
+/// Discover a built `frontend/dist` directory from the workspace layout or current directory.
 pub fn discover_static_dir() -> Option<PathBuf> {
-    for cand in ["frontend/dist", "../frontend/dist", "../../frontend/dist"] {
-        let p = PathBuf::from(cand);
-        if p.join("index.html").is_file() {
-            return Some(p);
-        }
-    }
-    None
+    let candidates = [
+        PathBuf::from("frontend/dist"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(FRONTEND_DIST_REL),
+    ];
+    candidates
+        .into_iter()
+        .find(|p| p.join("index.html").is_file())
 }
 
 async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
     tracing::info!("shutting down trajectory-store-viewer");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frontend_project_path_matches_repo_layout() {
+        let dist = Path::new(env!("CARGO_MANIFEST_DIR")).join(FRONTEND_DIST_REL);
+        let frontend_dir = dist.parent().expect("frontend/dist has parent dir");
+        assert!(
+            frontend_dir.join("package.json").is_file(),
+            "expected frontend/package.json at {}; update FRONTEND_DIST_REL and embedded.rs if the repo layout changed",
+            frontend_dir.display()
+        );
+    }
 }

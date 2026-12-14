@@ -47,3 +47,17 @@ fn asset_response(path: &str, bytes: Vec<u8>) -> Response {
         .body(Body::from(bytes))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_frontend_contains_index_html() {
+        assert_eq!(crate::FRONTEND_DIST_REL, "../../frontend/dist");
+        assert!(
+            FrontendAssets::get("index.html").is_some(),
+            "embedded frontend/dist must contain index.html"
+        );
+    }
+}
