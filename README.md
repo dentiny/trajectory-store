@@ -56,10 +56,14 @@ trajectory-store-server / trajectory-store-viewer (Rust + Axum)
 ### Local mode (zero-config embedded `duckdb-objserver` + web viewer)
 
 ```bash
+# Default data directory: ./.trajectory-store
 cargo run -p trajectory-store-server -- local
+
+# Or pass a custom directory path
+cargo run -p trajectory-store-server -- local /tmp/my-trajectory-store
 ```
 
-Starts an embedded `duckdb-objserver` backed by `.trajectory-store` (override with `--data-dir`), listening on `quack:127.0.0.1:9494` (default token `local-dev-token`), alongside the web viewer on `http://127.0.0.1:8080`.
+Starts an embedded `duckdb-objserver` backed by `./.trajectory-store` (or the given `DATA_DIR` / `--data-dir`), listening on `quack:127.0.0.1:9494` (default token `local-dev-token`), alongside the web viewer on `http://127.0.0.1:8080`. The resolved data path, Quack endpoint, token, and viewer URL are printed on startup.
 
 ### Object-storage mode (embedded `duckdb-objserver` + optional web viewer)
 
@@ -104,8 +108,8 @@ cargo build --release -p trajectory-store-server --features embed-frontend
 You can then copy and run `./target/release/trajectory-store-server` anywhere on its own — no Node.js, no `frontend/dist` directory, and no separate `duckdb-objserver` binary required:
 
 ```bash
-# Start embedded duckdb-objserver + web viewer in local mode
-./target/release/trajectory-store-server local
+# Start embedded duckdb-objserver + web viewer in local mode (defaults to ./.trajectory-store)
+./target/release/trajectory-store-server local [/path/to/data-dir]
 
 # Or with S3 object-storage backend
 ./target/release/trajectory-store-server objstore \

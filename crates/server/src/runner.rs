@@ -19,10 +19,15 @@ pub async fn run(args: ServerCliArgs) -> Result<()> {
     match args.command {
         ServerCommand::Viewer(viewer_args) => trajectory_store_viewer::serve(*viewer_args).await,
         ServerCommand::Local(local_args) => {
+            let data_dir = local_args.resolved_data_dir();
+            let display_dir = std::env::current_dir()
+                .map(|cwd| cwd.join(&data_dir))
+                .unwrap_or_else(|_| data_dir.clone());
             tracing::info!(
-                data_dir = %local_args.data_dir.display(),
+                data_dir = %display_dir.display(),
                 quack_listen_uri = %local_args.quack_listen_uri,
-                viewer_listen = %local_args.listen,
+                quack_token = %local_args.quack_token,
+                viewer_url = %format!("http://{}", local_args.listen),
                 "starting trajectory-store-server in local mode"
             );
             let plan = local_args.into_run_plan(args.observability)?;
