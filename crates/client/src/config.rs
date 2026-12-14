@@ -2,33 +2,36 @@ use anyhow::{Result, bail};
 use duckdb_objclient::{ClientConfig, QuackPoolConfig};
 use serde::{Deserialize, Serialize};
 
-/// A DuckDB extension to install (optionally) and load on the remote server session.
+/// A DuckDB extension to install (once per process when `install = true`) and load on
+/// the remote server session.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ExtensionSpec {
     /// Extension name (ASCII alphanumeric and `_`, e.g. `"agent_runs"`, `"duck_schema"`).
     pub name: String,
     /// Optional DuckDB extension repository (e.g. `Some("community")`).
     pub repository: Option<String>,
-    /// When `true`, execute `FORCE INSTALL <name> [FROM <repo>]` before `LOAD <name>`.
+    /// When `true` (default), execute `FORCE INSTALL <name> [FROM <repo>]` once per process
+    /// before `LOAD <name>`.
     pub install: bool,
 }
 
 impl ExtensionSpec {
-    /// Core DuckDB extension loaded without a custom repository (e.g. `"httpfs"`).
+    /// Core DuckDB extension loaded without a custom repository.
     pub fn core(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             repository: None,
-            install: false,
+            install: true,
         }
     }
 
-    /// Community DuckDB extension (`FROM community`, e.g. `"agent_runs"`, `"duck_schema"`).
+    /// Community DuckDB extension (`FROM community`, e.g. `"agent_runs"`, `"duck_schema"`,
+    /// `"cache_httpfs"`).
     pub fn community(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             repository: Some("community".to_owned()),
-            install: false,
+            install: true,
         }
     }
 
@@ -38,20 +41,30 @@ impl ExtensionSpec {
         self
     }
 
-    /// Render the SQL statement(s) to install (if enabled) and load this extension.
-    pub fn to_sql(&self) -> Result<String> {
+    /// Render the `FORCE INSTALL` SQL statement for this extension.
+    pub fn install_sql(&self) -> Result<String> {
         validate_ident(&self.name, "extension name")?;
-        let mut stmts = Vec::with_capacity(2);
-        if self.install {
-            if let Some(repo) = &self.repository {
-                validate_ident(repo, "extension repository")?;
-                stmts.push(format!("FORCE INSTALL {} FROM {};", self.name, repo));
-            } else {
-                stmts.push(format!("FORCE INSTALL {};", self.name));
-            }
+        if let Some(repo) = &self.repository {
+            validate_ident(repo, "extension repository")?;
+            Ok(format!("FORCE INSTALL {} FROM {};", self.name, repo))
+        } else {
+            Ok(format!("FORCE INSTALL {};", self.name))
         }
-        stmts.push(format!("LOAD {};", self.name));
-        Ok(stmts.join("\n"))
+    }
+
+    /// Render the `LOAD` SQL statement for this extension.
+    pub fn load_sql(&self) -> Result<String> {
+        validate_ident(&self.name, "extension name")?;
+        Ok(format!("LOAD {};", self.name))
+    }
+
+    /// Validate extension name and optional repository identifier.
+    pub fn validate(&self) -> Result<()> {
+        validate_ident(&self.name, "extension name")?;
+        if let Some(repo) = &self.repository {
+            validate_ident(repo, "extension repository")?;
+        }
+        Ok(())
     }
 }
 
@@ -62,8 +75,8 @@ pub struct SessionOptions {
     /// (defaults to `Some("objdb")`). Set to `None` to use the server's default catalog.
     pub catalog: Option<String>,
 
-    /// DuckDB extensions to load on each session.
-    /// Defaults to `agent_runs` and `duck_schema` from the `community` repository.
+    /// DuckDB extensions to install (once per process) and load on each session.
+    /// Defaults to `agent_runs`, `duck_schema`, and `cache_httpfs` from `community`.
     pub extensions: Vec<ExtensionSpec>,
 
     /// Optional default for `SET agent_runs_failure_cleanup = <bool>;`.
@@ -78,6 +91,7 @@ impl Default for SessionOptions {
             extensions: vec![
                 ExtensionSpec::community("agent_runs"),
                 ExtensionSpec::community("duck_schema"),
+                ExtensionSpec::community("cache_httpfs"),
             ],
             failure_cleanup: None,
         }
@@ -91,7 +105,7 @@ impl SessionOptions {
             validate_ident(catalog, "catalog")?;
         }
         for ext in &self.extensions {
-            ext.to_sql()?;
+            ext.validate()?;
         }
         Ok(())
     }
@@ -115,7 +129,8 @@ pub struct TrajectoryStoreClientConfig {
 
 impl TrajectoryStoreClientConfig {
     /// Create a new client configuration from a `duckdb-objclient` [`ClientConfig`],
-    /// using default pool settings and default extensions (`agent_runs`, `duck_schema`).
+    /// using default pool settings and default extensions (`agent_runs`, `duck_schema`,
+    /// `cache_httpfs`).
     pub fn new(quack: ClientConfig) -> Self {
         Self {
             quack,
@@ -192,36 +207,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extension_spec_renders_load_and_optional_install() {
+    fn extension_spec_renders_install_and_load_sql() {
+        let ext = ExtensionSpec::community("agent_runs");
+        assert!(ext.install);
         assert_eq!(
-            ExtensionSpec::community("agent_runs").to_sql().unwrap(),
-            "LOAD agent_runs;"
+            ext.install_sql().unwrap(),
+            "FORCE INSTALL agent_runs FROM community;"
         );
-        assert_eq!(
-            ExtensionSpec::community("agent_runs")
-                .with_install(true)
-                .to_sql()
-                .unwrap(),
-            "FORCE INSTALL agent_runs FROM community;\nLOAD agent_runs;"
-        );
-        assert_eq!(
-            ExtensionSpec::core("httpfs")
-                .with_install(true)
-                .to_sql()
-                .unwrap(),
-            "FORCE INSTALL httpfs;\nLOAD httpfs;"
-        );
-        assert!(ExtensionSpec::core("bad;ext").to_sql().is_err());
+        assert_eq!(ext.load_sql().unwrap(), "LOAD agent_runs;");
+
+        let core = ExtensionSpec::core("json").with_install(false);
+        assert!(!core.install);
+        assert_eq!(core.install_sql().unwrap(), "FORCE INSTALL json;");
+        assert_eq!(core.load_sql().unwrap(), "LOAD json;");
+
+        assert!(ExtensionSpec::core("bad;ext").validate().is_err());
     }
 
     #[test]
-    fn default_session_options_include_agent_runs_and_duck_schema() {
-        let mut opts = SessionOptions::default();
-        opts.extensions.push(ExtensionSpec::core("httpfs"));
+    fn default_session_options_include_agent_runs_duck_schema_and_cache_httpfs() {
+        let opts = SessionOptions::default();
         assert!(opts.validate().is_ok());
         assert_eq!(opts.catalog.as_deref(), Some("objdb"));
         let names: Vec<&str> = opts.extensions.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, vec!["agent_runs", "duck_schema", "httpfs"]);
+        assert_eq!(names, vec!["agent_runs", "duck_schema", "cache_httpfs"]);
     }
 
     #[test]

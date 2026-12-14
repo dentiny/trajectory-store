@@ -1,13 +1,20 @@
+use std::collections::HashSet;
+use std::sync::{LazyLock, Mutex};
+
 use anyhow::{Context, Result};
 use duckdb_objclient::{
     AsyncQuackClient, ConnectionMode, QuackClient, SchemaEvolveRequest, SchemaRollbackRequest,
 };
 
-use crate::config::{ExtensionSpec, SessionOptions, TrajectoryStoreClientConfig, validate_ident};
+use crate::config::{SessionOptions, TrajectoryStoreClientConfig, validate_ident};
 use crate::ingest::{ImportTrajectoryRequest, ImportTrajectoryResult};
 
+/// Extensions that have already been `FORCE INSTALL`ed during this process's lifetime.
+static INSTALLED_EXTENSIONS: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
 /// Client for ingesting agent trajectories into a `duckdb-objserver` instance
-/// with `duckdb_agent_runs` (and optionally `duck_schema`) loaded.
+/// with `duckdb_agent_runs`, `duck_schema`, and `cache_httpfs` loaded.
 #[derive(Clone)]
 pub struct TrajectoryStoreClient {
     client: AsyncQuackClient,
@@ -60,11 +67,12 @@ impl TrajectoryStoreClient {
         &self.session
     }
 
-    /// Run `USE <catalog>` (if configured) and load all configured extensions on a session.
+    /// Run `USE <catalog>` (if configured) and install (once per process) + load all
+    /// configured extensions on a session.
     pub async fn init_extensions(&self) -> Result<()> {
         let session = self.session.clone();
         self.client
-            .with_client(move |q| prepare_session(q, &session, false))
+            .with_client(move |q| prepare_session(q, &session))
             .await
     }
 
@@ -78,13 +86,12 @@ impl TrajectoryStoreClient {
         request: &ImportTrajectoryRequest,
     ) -> Result<ImportTrajectoryResult> {
         let call_sql = request.to_sql()?;
-        let needs_external_access = request.uses_remote_storage();
         let failure_cleanup = request.failure_cleanup.or(self.session.failure_cleanup);
         let session = self.session.clone();
 
         self.client
             .with_client(move |q| {
-                prepare_session(q, &session, needs_external_access)?;
+                prepare_session(q, &session)?;
                 if let Some(enabled) = failure_cleanup {
                     q.execute(&format!("SET agent_runs_failure_cleanup = {enabled};"))
                         .context("failed to configure agent_runs_failure_cleanup")?;
@@ -106,7 +113,7 @@ impl TrajectoryStoreClient {
         let session = self.session.clone();
         self.client
             .with_client(move |q| {
-                prepare_session(q, &session, false)?;
+                prepare_session(q, &session)?;
                 q.schema_evolve(&req)
             })
             .await
@@ -120,7 +127,7 @@ impl TrajectoryStoreClient {
         let session = self.session.clone();
         self.client
             .with_client(move |q| {
-                prepare_session(q, &session, false)?;
+                prepare_session(q, &session)?;
                 q.schema_rollback(&req)
             })
             .await
@@ -137,11 +144,7 @@ impl TrajectoryStoreClient {
     }
 }
 
-fn prepare_session(
-    client: &mut QuackClient,
-    session: &SessionOptions,
-    needs_external_access: bool,
-) -> Result<()> {
+fn prepare_session(client: &mut QuackClient, session: &SessionOptions) -> Result<()> {
     if let Some(catalog) = &session.catalog {
         validate_ident(catalog, "catalog")?;
         client
@@ -149,27 +152,25 @@ fn prepare_session(
             .with_context(|| format!("failed to select catalog `{catalog}`"))?;
     }
 
-    let mut has_httpfs = false;
-    let mut install_any = false;
     for ext in &session.extensions {
-        if ext.name.eq_ignore_ascii_case("cache_httpfs") || ext.name.eq_ignore_ascii_case("httpfs")
-        {
-            has_httpfs = true;
-        }
-        install_any |= ext.install;
-        let sql = ext.to_sql()?;
-        client
-            .execute(&sql)
-            .with_context(|| format!("failed to load DuckDB extension `{}`", ext.name))?;
-    }
+        let should_install = ext.install
+            && !INSTALLED_EXTENSIONS
+                .lock()
+                .map(|set| set.contains(&ext.name))
+                .unwrap_or(false);
 
-    if needs_external_access && !has_httpfs {
-        let cache_httpfs_sql = ExtensionSpec::community("cache_httpfs")
-            .with_install(install_any)
-            .to_sql()?;
+        if should_install {
+            client
+                .execute(&ext.install_sql()?)
+                .with_context(|| format!("failed to install DuckDB extension `{}`", ext.name))?;
+            if let Ok(mut set) = INSTALLED_EXTENSIONS.lock() {
+                set.insert(ext.name.clone());
+            }
+        }
+
         client
-            .execute(&cache_httpfs_sql)
-            .context("failed to load DuckDB extension `cache_httpfs` for external storage URI")?;
+            .execute(&ext.load_sql()?)
+            .with_context(|| format!("failed to load DuckDB extension `{}`", ext.name))?;
     }
 
     Ok(())

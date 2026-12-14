@@ -34,10 +34,10 @@ println!(
 
 ## Extensions
 
-By default, `TrajectoryStoreClientConfig::new(...)` loads:
+By default, `TrajectoryStoreClientConfig::new(...)` runs `FORCE INSTALL` (once per process) and `LOAD` for:
 
-- `agent_runs` (from DuckDB `community`) — provides `CALL ingest_agent_run(...)` and manages `agent_runs.jobs` / `agent_runs.trials` migrations.
-- `duck_schema` (from DuckDB `community`) — enables `schema_evolve` / `schema_rollback` for additional user-defined tables.
-- `cache_httpfs` (from DuckDB `community`) — automatically loaded when `source` or `trajectory_destination` references external storage (`s3://`, `gs://`, `gcs://`, `r2://`, `http://`, `https://`).
+- `agent_runs` (`community`) — provides `CALL ingest_agent_run(...)` and manages `agent_runs.jobs` / `agent_runs.trials` migrations.
+- `duck_schema` (`community`) — enables `schema_evolve` / `schema_rollback` for additional user-defined tables.
+- `cache_httpfs` (`community`) — cached remote object storage access (`s3://`, `gs://`, `https://`, etc.).
 
-Additional extensions can be appended with `TrajectoryStoreClientConfig::with_extension`.
+Additional extensions can be appended with `TrajectoryStoreClientConfig::with_extension`, and `with_install_extensions(false)` disables `FORCE INSTALL` for offline environments.

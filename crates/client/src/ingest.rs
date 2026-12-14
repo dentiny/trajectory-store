@@ -4,10 +4,11 @@ use serde::{Deserialize, Serialize};
 /// Parameters for importing a job directory or prefix via `CALL ingest_agent_run(...)`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ImportTrajectoryRequest {
-    /// Local directory path or S3 prefix containing a Harbor job directory.
+    /// Local directory path or remote object-storage prefix (e.g. `s3://`, `gs://`)
+    /// containing a Harbor job directory.
     pub source: String,
 
-    /// Destination directory or S3 prefix where per-trial `.lance` datasets are written.
+    /// Destination directory or remote prefix where per-trial `.lance` datasets are written.
     pub trajectory_destination: Option<String>,
 
     /// Source trajectory format (defaults to `"harbor"` in `duckdb_agent_runs`).
@@ -29,7 +30,7 @@ impl ImportTrajectoryRequest {
         }
     }
 
-    /// Set the destination directory or S3 prefix for per-trial `.lance` datasets.
+    /// Set the destination directory or remote prefix for per-trial `.lance` datasets.
     pub fn with_destination(mut self, destination: impl Into<String>) -> Self {
         self.trajectory_destination = Some(destination.into());
         self
@@ -45,16 +46,6 @@ impl ImportTrajectoryRequest {
     pub fn with_failure_cleanup(mut self, enabled: bool) -> Self {
         self.failure_cleanup = Some(enabled);
         self
-    }
-
-    /// Return `true` if either `source` or `trajectory_destination` references external
-    /// remote storage (e.g. `s3://`, `gs://`, `gcs://`, `r2://`, `http://`, `https://`).
-    pub fn uses_remote_storage(&self) -> bool {
-        is_remote_uri(&self.source)
-            || self
-                .trajectory_destination
-                .as_deref()
-                .is_some_and(is_remote_uri)
     }
 
     /// Render the `CALL ingest_agent_run(...)` SQL statement.
@@ -85,16 +76,6 @@ pub struct ImportTrajectoryResult {
     pub job_id: String,
     pub job_name: String,
     pub trials_ingested: u64,
-}
-
-fn is_remote_uri(value: &str) -> bool {
-    let Some((scheme, _)) = value.split_once("://") else {
-        return false;
-    };
-    matches!(
-        scheme.to_ascii_lowercase().as_str(),
-        "s3" | "s3a" | "s3n" | "gs" | "gcs" | "r2" | "http" | "https"
-    )
 }
 
 fn validate_str_arg(value: &str, field: &str) -> Result<()> {
@@ -130,32 +111,18 @@ mod tests {
     #[test]
     fn request_to_sql_renders_all_parameters_and_escapes_quotes() {
         let req = ImportTrajectoryRequest::new("/data/jobs/o'reilly")
-            .with_destination("s3://bucket/datasets/o'reilly")
+            .with_destination("gs://bucket/datasets/o'reilly")
             .with_format("harbor");
-        assert!(req.uses_remote_storage());
         let sql = req.to_sql().expect("render sql");
         assert_eq!(
             sql,
-            "CALL ingest_agent_run('/data/jobs/o''reilly', trajectory_destination := 's3://bucket/datasets/o''reilly', format := 'harbor');"
+            "CALL ingest_agent_run('/data/jobs/o''reilly', trajectory_destination := 'gs://bucket/datasets/o''reilly', format := 'harbor');"
         );
-    }
-
-    #[test]
-    fn request_detects_gcs_and_other_remote_uris() {
-        assert!(ImportTrajectoryRequest::new("gs://bucket/jobs/j1").uses_remote_storage());
-        assert!(
-            ImportTrajectoryRequest::new("/local/jobs/j1")
-                .with_destination("gcs://bucket/datasets/j1")
-                .uses_remote_storage()
-        );
-        assert!(ImportTrajectoryRequest::new("https://example.com/job").uses_remote_storage());
-        assert!(!ImportTrajectoryRequest::new("/local/jobs/j1").uses_remote_storage());
     }
 
     #[test]
     fn request_to_sql_omits_optional_arguments() {
         let req = ImportTrajectoryRequest::new("/data/jobs/empty-job");
-        assert!(!req.uses_remote_storage());
         let sql = req.to_sql().expect("render sql");
         assert_eq!(sql, "CALL ingest_agent_run('/data/jobs/empty-job');");
     }
