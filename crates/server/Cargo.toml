@@ -14,3 +14,9 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 trajectory-store-client.workspace = true
 trajectory-store-viewer.workspace = true
+
+[dev-dependencies]
+duckdb-objclient.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+serde_json.workspace = true
+tempfile = "3"
