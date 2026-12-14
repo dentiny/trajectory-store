@@ -56,10 +56,14 @@ trajectory-store-server / trajectory-store-viewer (Rust + Axum)
 ### Local mode (zero-config embedded `duckdb-objserver` + web viewer)
 
 ```bash
+# Default data directory: ./.trajectory-store
 cargo run -p trajectory-store-server -- local
+
+# Or pass a custom directory path
+cargo run -p trajectory-store-server -- local /tmp/my-trajectory-store
 ```
 
-Starts an embedded `duckdb-objserver` backed by `.trajectory-store` (override with `--data-dir`), listening on `quack:127.0.0.1:9494` (default token `local-dev-token`), alongside the web viewer on `http://127.0.0.1:8080`.
+Starts an embedded `duckdb-objserver` backed by `./.trajectory-store` (or the given `DATA_DIR` / `--data-dir`), listening on `quack:127.0.0.1:9494` (default token `local-dev-token`), alongside the web viewer on `http://127.0.0.1:8080`. The resolved data path, Quack endpoint, token, and viewer URL are printed on startup.
 
 ### Object-storage mode (embedded `duckdb-objserver` + optional web viewer)
 
@@ -92,14 +96,27 @@ cargo run -p trajectory-store-server -- viewer \
 
 Run `cargo run -p trajectory-store-server -- <local|objstore|viewer> --help` to inspect all available flags for each mode.
 
-### Single-binary build (embedded frontend)
+### Single-binary release (embedded frontend + DuckDB server + web viewer)
 
-Build the frontend once and compile `trajectory-store-server` with `--features embed-frontend` to bundle `frontend/dist` directly into the binary:
+Build the frontend once and compile `trajectory-store-server` with `--features embed-frontend` to bundle the React UI (`frontend/dist`), the Axum viewer API / Lance reader, and the embedded `duckdb-objserver` orchestration into a single executable:
 
 ```bash
 (cd frontend && npm ci && npm run build)
 cargo build --release -p trajectory-store-server --features embed-frontend
 ```
+
+You can then copy and run `./target/release/trajectory-store-server` anywhere on its own — no Node.js, no `frontend/dist` directory, and no separate `duckdb-objserver` binary required:
+
+```bash
+# Start embedded duckdb-objserver + web viewer in local mode (defaults to ./.trajectory-store)
+./target/release/trajectory-store-server local [/path/to/data-dir]
+
+# Or with S3 object-storage backend
+./target/release/trajectory-store-server objstore \
+  --objfs-backend s3 --s3-bucket my-bucket --s3-region us-east-1 --quack-token dev-token
+```
+
+**Runtime requirement**: only the `duckdb` CLI (`v2.0.1`) needs to be available on `PATH` (or passed via `--duckdb-bin`).
 
 ## API Endpoints
 

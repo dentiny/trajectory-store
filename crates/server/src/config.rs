@@ -53,9 +53,15 @@ pub struct EmbeddedRunPlan {
 /// Arguments for `trajectory-store-server local`.
 #[derive(Args, Debug, Clone)]
 pub struct LocalArgs {
-    /// Local directory storing the embedded DuckDB object-storage database.
-    #[arg(long, default_value = DEFAULT_LOCAL_DATA_DIR)]
-    pub data_dir: PathBuf,
+    /// Local directory storing the embedded DuckDB object-storage database
+    /// (positional argument, defaults to `.trajectory-store`).
+    #[arg(value_name = "DATA_DIR", conflicts_with = "data_dir_flag")]
+    pub data_dir_pos: Option<PathBuf>,
+
+    /// Local directory storing the embedded DuckDB object-storage database
+    /// (flag form `--data-dir`, defaults to `.trajectory-store`).
+    #[arg(long = "data-dir", value_name = "DATA_DIR")]
+    pub data_dir_flag: Option<PathBuf>,
 
     /// Address to bind the web viewer HTTP server to.
     #[arg(long, default_value = "127.0.0.1:8080")]
@@ -98,9 +104,18 @@ pub struct LocalArgs {
 }
 
 impl LocalArgs {
+    /// Return the effective local data directory (positional `DATA_DIR`, `--data-dir`, or `.trajectory-store`).
+    pub fn resolved_data_dir(&self) -> PathBuf {
+        self.data_dir_pos
+            .clone()
+            .or_else(|| self.data_dir_flag.clone())
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_LOCAL_DATA_DIR))
+    }
+
     /// Resolve `local` subcommand arguments into an [`EmbeddedRunPlan`].
     pub fn into_run_plan(self, observability: ObservabilityArgs) -> Result<EmbeddedRunPlan> {
         self.catalog.validate()?;
+        let data_dir = self.resolved_data_dir();
 
         let db_alias = if self.catalog.catalog.is_empty() {
             "objdb".to_owned()
@@ -128,7 +143,7 @@ impl LocalArgs {
                 objfs_backend: BackendKind::Local,
                 objfs_db_name: "main.db".to_owned(),
                 objfs_db_alias: db_alias,
-                objfs_local_root: self.data_dir,
+                objfs_local_root: data_dir,
                 objfs_memory_cache_bytes: None,
                 objfs_metadata_cache_bytes: None,
                 objfs_cache_shards: None,
