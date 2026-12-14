@@ -2,10 +2,10 @@ use anyhow::{Context, Result};
 use duckdb_objserver::ManagedObjServer;
 use tokio::sync::watch;
 
-use crate::config::{EmbeddedRunPlan, ServerCliArgs, ServerCommand};
+use crate::config::{EmbeddedRunPlan, ServerCommand, ServerRunArgs};
 
 /// Run `trajectory-store-server` according to the selected subcommand.
-pub async fn run(args: ServerCliArgs) -> Result<()> {
+pub async fn run(args: ServerRunArgs) -> Result<()> {
     match args.command {
         ServerCommand::Viewer(viewer_args) => trajectory_store_viewer::serve(*viewer_args).await,
         ServerCommand::Local(local_args) => {

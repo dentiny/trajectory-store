@@ -15,6 +15,16 @@ use trajectory_store_viewer::config::{
 pub const DEFAULT_LOCAL_DATA_DIR: &str = ".trajectory-store";
 pub const DEFAULT_LOCAL_QUACK_TOKEN: &str = "local-dev-token";
 
+/// Reusable CLI arguments for embedding `trajectory-store-server` as a subcommand in another CLI.
+#[derive(Args, Debug, Clone)]
+pub struct ServerRunArgs {
+    #[command(flatten)]
+    pub observability: ObservabilityArgs,
+
+    #[command(subcommand)]
+    pub command: ServerCommand,
+}
+
 /// Unified CLI entrypoint for `trajectory-store-server`.
 #[derive(Parser, Debug, Clone)]
 #[command(
@@ -24,10 +34,7 @@ pub const DEFAULT_LOCAL_QUACK_TOKEN: &str = "local-dev-token";
 )]
 pub struct ServerCliArgs {
     #[command(flatten)]
-    pub observability: ObservabilityArgs,
-
-    #[command(subcommand)]
-    pub command: ServerCommand,
+    pub run: ServerRunArgs,
 }
 
 /// Top-level server operating mode.

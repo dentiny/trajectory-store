@@ -4,7 +4,7 @@ use axum::response::{IntoResponse, Response};
 use rust_embed::RustEmbed;
 
 #[derive(RustEmbed)]
-#[folder = "../../frontend/dist"]
+#[folder = "frontend-dist"]
 struct FrontendAssets;
 
 /// Serve built frontend assets embedded in the binary, with SPA fallback to `index.html`.
@@ -54,10 +54,10 @@ mod tests {
 
     #[test]
     fn embedded_frontend_contains_index_html() {
-        assert_eq!(crate::FRONTEND_DIST_REL, "../../frontend/dist");
+        assert_eq!(crate::FRONTEND_DIST_REL, "frontend-dist");
         assert!(
             FrontendAssets::get("index.html").is_some(),
-            "embedded frontend/dist must contain index.html"
+            "embedded frontend-dist must contain index.html"
         );
     }
 }

@@ -122,13 +122,14 @@ where
 }
 
 /// Relative path from this crate (`crates/viewer`) to the built Vite frontend directory.
-pub const FRONTEND_DIST_REL: &str = "../../frontend/dist";
+pub const FRONTEND_DIST_REL: &str = "frontend-dist";
 
-/// Discover a built `frontend/dist` directory from the workspace layout or current directory.
+/// Discover a built frontend directory from the workspace layout or current directory.
 pub fn discover_static_dir() -> Option<PathBuf> {
     let candidates = [
         PathBuf::from("frontend/dist"),
         Path::new(env!("CARGO_MANIFEST_DIR")).join(FRONTEND_DIST_REL),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/dist"),
     ];
     candidates
         .into_iter()
@@ -145,13 +146,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn frontend_project_path_matches_repo_layout() {
+    fn frontend_dist_path_is_inside_crate() {
         let dist = Path::new(env!("CARGO_MANIFEST_DIR")).join(FRONTEND_DIST_REL);
-        let frontend_dir = dist.parent().expect("frontend/dist has parent dir");
         assert!(
-            frontend_dir.join("package.json").is_file(),
-            "expected frontend/package.json at {}; update FRONTEND_DIST_REL and embedded.rs if the repo layout changed",
-            frontend_dir.display()
+            dist.starts_with(env!("CARGO_MANIFEST_DIR")),
+            "FRONTEND_DIST_REL must stay inside crates/viewer so crates.io packages include it"
         );
     }
 }
