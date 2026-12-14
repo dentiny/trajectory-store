@@ -53,39 +53,36 @@ trajectory-store-server / trajectory-store-viewer (Rust + Axum)
 
 ## Usage
 
-### Demo mode (no `duckdb-objserver` required)
+### Local mode (zero-config embedded `duckdb-objserver` + web viewer)
 
 ```bash
-cargo run -p trajectory-store-server -- --demo --listen 127.0.0.1:8080
+cargo run -p trajectory-store-server -- local
 ```
 
-Or run the standalone viewer binary directly:
+Starts an embedded `duckdb-objserver` backed by `.trajectory-store` (override with `--data-dir`), listening on `quack:127.0.0.1:9494` (default token `local-dev-token`), alongside the web viewer on `http://127.0.0.1:8080`.
+
+### Object-storage mode (embedded `duckdb-objserver` + optional web viewer)
 
 ```bash
-cargo run -p trajectory-store-viewer -- --demo --listen 127.0.0.1:8080
-```
-
-### All-in-one mode (embedded `duckdb-objserver` + web viewer)
-
-```bash
-cargo run -p trajectory-store-server -- \
-  --with-duckdb-server \
-  --objfs-backend local \
-  --objfs-local-root /tmp/duckdb-objfs \
+cargo run -p trajectory-store-server -- objstore \
+  --objfs-backend s3 \
+  --s3-bucket my-bucket \
+  --s3-region us-east-1 \
   --quack-listen-uri quack:127.0.0.1:9494 \
   --quack-token dev-token \
-  --admin-listen-addr 127.0.0.1:9495 \
   --listen 127.0.0.1:8080
 ```
 
-Pass `--no-viewer` alongside `--with-duckdb-server` to run only the embedded `duckdb-objserver`.
+Pass `--no-viewer` to run only the embedded `duckdb-objserver`.
 
-### Connect to an existing `duckdb-objserver`
-
-All configuration is passed via CLI flags (grouped under `Server`, `Catalog`, `DuckDB Client`, and `Embedded DuckDB Server`):
+### Viewer-only mode (external `duckdb-objserver` or `--demo`)
 
 ```bash
-cargo run -p trajectory-store-server -- \
+# Demo mode (no duckdb-objserver required)
+cargo run -p trajectory-store-server -- viewer --demo --listen 127.0.0.1:8080
+
+# Connect to an existing duckdb-objserver
+cargo run -p trajectory-store-server -- viewer \
   --listen 127.0.0.1:8080 \
   --catalog objdb \
   --schema agent_runs \
@@ -93,7 +90,7 @@ cargo run -p trajectory-store-server -- \
   --quack-token dev-token
 ```
 
-Run `cargo run -p trajectory-store-server -- --help` to inspect all available flags (`--quack-token-file`, `--quack-pool-size`, `--duckdb-bin`, `--static-dir`, etc.).
+Run `cargo run -p trajectory-store-server -- <local|objstore|viewer> --help` to inspect all available flags for each mode.
 
 ## API Endpoints
 

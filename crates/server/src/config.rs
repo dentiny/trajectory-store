@@ -1,32 +1,182 @@
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
-use clap::{Args, Parser};
+use clap::{Args, Parser, Subcommand};
 use duckdb_objserver::config::{
-    CacheHttpfsArgs, CliArgs as ObjServerCliArgs, DuckdbArgs as ObjServerDuckdbArgs,
-    ObjectStorageArgs, ObservabilityArgs, QuackArgs as ObjServerQuackArgs, ServerConfig, S3Args,
+    BackendKind, CacheHttpfsArgs, CliArgs as ObjServerCliArgs, DuckdbArgs as ObjServerDuckdbArgs,
+    ObjectStorageArgs, ObservabilityArgs, QuackArgs as ObjServerQuackArgs, S3Args, S3AuthMode,
+    ServerConfig,
 };
 use trajectory_store_viewer::config::{
     CatalogArgs, CliArgs as ViewerCliArgs, DuckdbClientArgs, ServerArgs,
 };
 
-/// Unified CLI arguments for `trajectory-store-server`.
-///
-/// Can run the web viewer against an external `duckdb-objserver`, run an embedded
-/// `duckdb-objserver` alongside the web viewer (`--with-duckdb-server`), or run only
-/// the embedded `duckdb-objserver` (`--with-duckdb-server --no-viewer`).
+pub const DEFAULT_LOCAL_DATA_DIR: &str = ".trajectory-store";
+pub const DEFAULT_LOCAL_QUACK_TOKEN: &str = "local-dev-token";
+
+/// Unified CLI entrypoint for `trajectory-store-server`.
 #[derive(Parser, Debug, Clone)]
 #[command(
     name = "trajectory-store-server",
     version,
-    about = "Unified trajectory-store server (optionally manages duckdb-objserver alongside the web viewer)"
+    about = "Unified trajectory-store server (local mode, embedded object-storage duckdb-objserver, or standalone viewer)"
 )]
 pub struct ServerCliArgs {
-    /// Start and manage an embedded `duckdb-objserver` instance in this process.
-    #[arg(long, default_value_t = false)]
-    pub with_duckdb_server: bool,
+    #[command(flatten)]
+    pub observability: ObservabilityArgs,
 
-    /// Disable the web viewer HTTP server (requires `--with-duckdb-server`).
+    #[command(subcommand)]
+    pub command: ServerCommand,
+}
+
+/// Top-level server operating mode.
+#[derive(Subcommand, Debug, Clone)]
+pub enum ServerCommand {
+    /// Zero-config local mode: embedded `duckdb-objserver` backed by the local filesystem + web viewer.
+    Local(Box<LocalArgs>),
+
+    /// Embedded `duckdb-objserver` backed by object storage (`s3` / `local` / `memory`) + optional web viewer.
+    Objstore(Box<ObjstoreArgs>),
+
+    /// Standalone web viewer connecting to an external `duckdb-objserver` (or `--demo`).
+    Viewer(Box<ViewerCliArgs>),
+}
+
+/// Resolved runtime parameters for an embedded `duckdb-objserver` run (`local` or `objstore`).
+pub struct EmbeddedRunPlan {
+    pub objserver_config: ServerConfig,
+    pub viewer_args: ViewerCliArgs,
+    pub no_viewer: bool,
+    pub skip_init_extensions: bool,
+}
+
+/// Arguments for `trajectory-store-server local`.
+#[derive(Args, Debug, Clone)]
+pub struct LocalArgs {
+    /// Local directory storing the embedded DuckDB object-storage database.
+    #[arg(long, default_value = DEFAULT_LOCAL_DATA_DIR)]
+    pub data_dir: PathBuf,
+
+    /// Address to bind the web viewer HTTP server to.
+    #[arg(long, default_value = "127.0.0.1:8080")]
+    pub listen: String,
+
+    /// Directory containing the built frontend assets (index.html, assets/).
+    #[arg(long)]
+    pub static_dir: Option<PathBuf>,
+
+    /// Disable the web viewer HTTP server and run only the embedded DuckDB server.
+    #[arg(long, default_value_t = false)]
+    pub no_viewer: bool,
+
+    /// Quack listen URI for the embedded `duckdb-objserver`.
+    #[arg(long, default_value = "quack:127.0.0.1:9494")]
+    pub quack_listen_uri: String,
+
+    /// Quack authentication token for local clients.
+    #[arg(long, default_value = DEFAULT_LOCAL_QUACK_TOKEN)]
+    pub quack_token: String,
+
+    #[command(flatten)]
+    pub catalog: CatalogArgs,
+
+    /// Path to the installed `duckdb` CLI binary.
+    #[arg(long, default_value = "duckdb")]
+    pub duckdb_bin: PathBuf,
+
+    /// Optional DuckDB `extension_directory`.
+    #[arg(long)]
+    pub extension_dir: Option<PathBuf>,
+
+    /// Run `FORCE INSTALL` before `LOAD` for extensions.
+    #[arg(long, default_value_t = false)]
+    pub install_extensions: bool,
+
+    /// Skip initializing `agent_runs` / `duck_schema` / `cache_httpfs` extensions on startup.
+    #[arg(long, default_value_t = false)]
+    pub skip_init_extensions: bool,
+}
+
+impl LocalArgs {
+    /// Resolve `local` subcommand arguments into an [`EmbeddedRunPlan`].
+    pub fn into_run_plan(self, observability: ObservabilityArgs) -> Result<EmbeddedRunPlan> {
+        self.catalog.validate()?;
+
+        let db_alias = if self.catalog.catalog.is_empty() {
+            "objdb".to_owned()
+        } else {
+            self.catalog.catalog.clone()
+        };
+
+        let obj_cli = ObjServerCliArgs {
+            duckdb: ObjServerDuckdbArgs {
+                duckdb_bin: self.duckdb_bin.clone(),
+                extension_dir: self.extension_dir.clone(),
+                temp_dir: None,
+                memory_limit: None,
+                threads: None,
+                install_extensions: self.install_extensions,
+            },
+            quack: ObjServerQuackArgs {
+                quack_listen_uri: self.quack_listen_uri.clone(),
+                quack_allow_other_hostname: false,
+                quack_disable_ssl: true,
+                quack_token: Some(self.quack_token.clone()),
+                quack_token_file: None,
+            },
+            object_storage: ObjectStorageArgs {
+                objfs_backend: BackendKind::Local,
+                objfs_db_name: "main.db".to_owned(),
+                objfs_db_alias: db_alias,
+                objfs_local_root: self.data_dir,
+                objfs_memory_cache_bytes: None,
+                objfs_metadata_cache_bytes: None,
+                objfs_cache_shards: None,
+                objfs_persistent_cache_path: None,
+                objfs_persistent_cache_bytes: None,
+                objfs_checkpoint_interval_secs: 0,
+            },
+            s3: empty_s3_args(),
+            cache_httpfs: empty_cache_httpfs_args(),
+            observability,
+        };
+        let objserver_config = ServerConfig::from_cli(obj_cli)?;
+
+        let viewer_args = ViewerCliArgs {
+            server: ServerArgs {
+                listen: self.listen,
+                demo: false,
+                static_dir: self.static_dir,
+            },
+            catalog: self.catalog,
+            duckdb_client: DuckdbClientArgs {
+                quack_endpoint: Some(self.quack_listen_uri),
+                quack_alias: "remote".to_owned(),
+                quack_token: Some(self.quack_token),
+                quack_token_file: None,
+                quack_disable_ssl: true,
+                quack_connect: true,
+                quack_heartbeat_timeout: None,
+                quack_pool_size: 4,
+                duckdb_bin: self.duckdb_bin,
+                extension_dir: self.extension_dir,
+                install_extensions: self.install_extensions,
+            },
+        };
+
+        Ok(EmbeddedRunPlan {
+            objserver_config,
+            viewer_args,
+            no_viewer: self.no_viewer,
+            skip_init_extensions: self.skip_init_extensions,
+        })
+    }
+}
+
+/// Arguments for `trajectory-store-server objstore`.
+#[derive(Args, Debug, Clone)]
+pub struct ObjstoreArgs {
+    /// Disable the web viewer HTTP server and run only the embedded `duckdb-objserver`.
     #[arg(long, default_value_t = false)]
     pub no_viewer: bool,
 
@@ -47,9 +197,57 @@ pub struct ServerCliArgs {
 
     #[command(flatten)]
     pub cache_httpfs: CacheHttpfsArgs,
+}
 
-    #[command(flatten)]
-    pub observability: ObservabilityArgs,
+impl ObjstoreArgs {
+    /// Resolve `objstore` subcommand arguments into an [`EmbeddedRunPlan`].
+    pub fn into_run_plan(self, observability: ObservabilityArgs) -> Result<EmbeddedRunPlan> {
+        if self.server.demo {
+            bail!("--demo is only supported under the `viewer` subcommand");
+        }
+        self.catalog.validate()?;
+
+        let obj_cli = ObjServerCliArgs {
+            duckdb: ObjServerDuckdbArgs {
+                duckdb_bin: self.duckdb_client.duckdb_bin.clone(),
+                extension_dir: self.duckdb_client.extension_dir.clone(),
+                temp_dir: self.embedded.temp_dir.clone(),
+                memory_limit: self.embedded.memory_limit.clone(),
+                threads: self.embedded.threads,
+                install_extensions: self.duckdb_client.install_extensions,
+            },
+            quack: ObjServerQuackArgs {
+                quack_listen_uri: self.embedded.quack_listen_uri.clone(),
+                quack_allow_other_hostname: self.embedded.quack_allow_other_hostname,
+                quack_disable_ssl: self.duckdb_client.quack_disable_ssl,
+                quack_token: self.duckdb_client.quack_token.clone(),
+                quack_token_file: self.duckdb_client.quack_token_file.clone(),
+            },
+            object_storage: self.obj_store_backend.mount,
+            s3: self.obj_store_backend.s3,
+            cache_httpfs: self.cache_httpfs,
+            observability,
+        };
+        let objserver_config = ServerConfig::from_cli(obj_cli)?;
+
+        let mut duckdb_client = self.duckdb_client;
+        if duckdb_client.quack_endpoint.is_none() {
+            duckdb_client.quack_endpoint = Some(self.embedded.quack_listen_uri);
+        }
+
+        let viewer_args = ViewerCliArgs {
+            server: self.server,
+            catalog: self.catalog,
+            duckdb_client,
+        };
+
+        Ok(EmbeddedRunPlan {
+            objserver_config,
+            viewer_args,
+            no_viewer: self.no_viewer,
+            skip_init_extensions: self.embedded.skip_init_extensions,
+        })
+    }
 }
 
 /// Object-storage backend configuration for the embedded `duckdb-objserver` database
@@ -63,9 +261,9 @@ pub struct ObjStoreBackendConfig {
     pub s3: S3Args,
 }
 
-/// Embedded `duckdb-objserver` runtime options (used when `--with-duckdb-server` is enabled).
+/// Embedded `duckdb-objserver` runtime options for the `objstore` subcommand.
 #[derive(Args, Debug, Clone)]
-#[command(next_help_heading = "Embedded DuckDB Server (--with-duckdb-server)")]
+#[command(next_help_heading = "Embedded DuckDB Server")]
 pub struct EmbeddedDuckdbArgs {
     /// Quack listen URI for the embedded `duckdb-objserver` (e.g. "quack:127.0.0.1:9494").
     #[arg(long, default_value = "quack:127.0.0.1:9494")]
@@ -92,58 +290,29 @@ pub struct EmbeddedDuckdbArgs {
     pub skip_init_extensions: bool,
 }
 
-impl ServerCliArgs {
-    /// Validate flag combinations.
-    pub fn validate(&self) -> Result<()> {
-        if self.no_viewer && !self.with_duckdb_server {
-            bail!("--no-viewer requires --with-duckdb-server");
-        }
-        if self.server.demo && self.with_duckdb_server {
-            bail!("--demo cannot be combined with --with-duckdb-server");
-        }
-        self.catalog.validate()?;
-        Ok(())
+fn empty_s3_args() -> S3Args {
+    S3Args {
+        s3_bucket: None,
+        s3_root: "duckdb_objfs".to_owned(),
+        s3_region: None,
+        s3_endpoint: None,
+        s3_url_style: None,
+        s3_auth: S3AuthMode::CredentialChain,
+        s3_access_key_id: None,
+        s3_access_key_id_file: None,
+        s3_secret_access_key: None,
+        s3_secret_access_key_file: None,
+        s3_session_token: None,
+        s3_session_token_file: None,
     }
+}
 
-    /// Build the [`ServerConfig`] for the embedded `duckdb-objserver` instance.
-    pub fn build_objserver_config(&self) -> Result<ServerConfig> {
-        let cli = ObjServerCliArgs {
-            duckdb: ObjServerDuckdbArgs {
-                duckdb_bin: self.duckdb_client.duckdb_bin.clone(),
-                extension_dir: self.duckdb_client.extension_dir.clone(),
-                temp_dir: self.embedded.temp_dir.clone(),
-                memory_limit: self.embedded.memory_limit.clone(),
-                threads: self.embedded.threads,
-                install_extensions: self.duckdb_client.install_extensions,
-            },
-            quack: ObjServerQuackArgs {
-                quack_listen_uri: self.embedded.quack_listen_uri.clone(),
-                quack_allow_other_hostname: self.embedded.quack_allow_other_hostname,
-                quack_disable_ssl: self.duckdb_client.quack_disable_ssl,
-                quack_token: self.duckdb_client.quack_token.clone(),
-                quack_token_file: self.duckdb_client.quack_token_file.clone(),
-            },
-            object_storage: self.obj_store_backend.mount.clone(),
-            s3: self.obj_store_backend.s3.clone(),
-            cache_httpfs: self.cache_httpfs.clone(),
-            observability: self.observability.clone(),
-        };
-        ServerConfig::from_cli(cli)
-    }
-
-    /// Build the [`ViewerCliArgs`] for `trajectory-store-viewer`, automatically wiring
-    /// `--quack-endpoint` to the embedded server when `--with-duckdb-server` is enabled.
-    pub fn build_viewer_args(&self, embedded_listen_uri: Option<&str>) -> ViewerCliArgs {
-        let mut duckdb_client = self.duckdb_client.clone();
-        if duckdb_client.quack_endpoint.is_none()
-            && let Some(uri) = embedded_listen_uri
-        {
-            duckdb_client.quack_endpoint = Some(uri.to_owned());
-        }
-        ViewerCliArgs {
-            server: self.server.clone(),
-            catalog: self.catalog.clone(),
-            duckdb_client,
-        }
+fn empty_cache_httpfs_args() -> CacheHttpfsArgs {
+    CacheHttpfsArgs {
+        cache_httpfs_type: None,
+        cache_httpfs_block_size: 524_288,
+        cache_httpfs_max_in_mem_blocks: 256,
+        cache_httpfs_directory: None,
+        cache_httpfs_min_free_disk_bytes: 0,
     }
 }
