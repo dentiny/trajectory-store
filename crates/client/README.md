@@ -34,7 +34,7 @@ println!(
 
 ## Extensions
 
-By default, `TrajectoryStoreClientConfig::new(...)` runs `FORCE INSTALL` (once per process) and `LOAD` for:
+By default, `TrajectoryStoreClientConfig::new(...)` runs `FORCE INSTALL` and `LOAD` for:
 
 - `agent_runs` (`community`) — provides `CALL ingest_agent_run(...)` and manages `agent_runs.jobs` / `agent_runs.trials` migrations.
 - `duck_schema` (`community`) — enables `schema_evolve` / `schema_rollback` for additional user-defined tables.

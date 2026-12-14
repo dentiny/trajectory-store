@@ -2,16 +2,14 @@ use anyhow::{Result, bail};
 use duckdb_objclient::{ClientConfig, QuackPoolConfig};
 use serde::{Deserialize, Serialize};
 
-/// A DuckDB extension to install (once per process when `install = true`) and load on
-/// the remote server session.
+/// A DuckDB extension to install (when `install = true`) and load on the remote server session.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ExtensionSpec {
     /// Extension name (ASCII alphanumeric and `_`, e.g. `"agent_runs"`, `"duck_schema"`).
     pub name: String,
     /// Optional DuckDB extension repository (e.g. `Some("community")`).
     pub repository: Option<String>,
-    /// When `true` (default), execute `FORCE INSTALL <name> [FROM <repo>]` once per process
-    /// before `LOAD <name>`.
+    /// When `true` (default), execute `FORCE INSTALL <name> [FROM <repo>]` before `LOAD <name>`.
     pub install: bool,
 }
 
@@ -75,7 +73,7 @@ pub struct SessionOptions {
     /// (defaults to `Some("objdb")`). Set to `None` to use the server's default catalog.
     pub catalog: Option<String>,
 
-    /// DuckDB extensions to install (once per process) and load on each session.
+    /// DuckDB extensions to install and load on each session.
     /// Defaults to `agent_runs`, `duck_schema`, and `cache_httpfs` from `community`.
     pub extensions: Vec<ExtensionSpec>,
 

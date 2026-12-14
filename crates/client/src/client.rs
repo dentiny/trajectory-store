@@ -1,6 +1,3 @@
-use std::collections::HashSet;
-use std::sync::{LazyLock, Mutex};
-
 use anyhow::{Context, Result};
 use duckdb_objclient::{
     AsyncQuackClient, ConnectionMode, QuackClient, SchemaEvolveRequest, SchemaRollbackRequest,
@@ -8,10 +5,6 @@ use duckdb_objclient::{
 
 use crate::config::{SessionOptions, TrajectoryStoreClientConfig, validate_ident};
 use crate::ingest::{ImportTrajectoryRequest, ImportTrajectoryResult};
-
-/// Extensions that have already been `FORCE INSTALL`ed during this process's lifetime.
-static INSTALLED_EXTENSIONS: LazyLock<Mutex<HashSet<String>>> =
-    LazyLock::new(|| Mutex::new(HashSet::new()));
 
 /// Client for ingesting agent trajectories into a `duckdb-objserver` instance
 /// with `duckdb_agent_runs`, `duck_schema`, and `cache_httpfs` loaded.
@@ -67,8 +60,7 @@ impl TrajectoryStoreClient {
         &self.session
     }
 
-    /// Run `USE <catalog>` (if configured) and install (once per process) + load all
-    /// configured extensions on a session.
+    /// Run `USE <catalog>` (if configured) and install + load all configured extensions.
     pub async fn init_extensions(&self) -> Result<()> {
         let session = self.session.clone();
         self.client
@@ -153,21 +145,11 @@ fn prepare_session(client: &mut QuackClient, session: &SessionOptions) -> Result
     }
 
     for ext in &session.extensions {
-        let should_install = ext.install
-            && !INSTALLED_EXTENSIONS
-                .lock()
-                .map(|set| set.contains(&ext.name))
-                .unwrap_or(false);
-
-        if should_install {
+        if ext.install {
             client
                 .execute(&ext.install_sql()?)
                 .with_context(|| format!("failed to install DuckDB extension `{}`", ext.name))?;
-            if let Ok(mut set) = INSTALLED_EXTENSIONS.lock() {
-                set.insert(ext.name.clone());
-            }
         }
-
         client
             .execute(&ext.load_sql()?)
             .with_context(|| format!("failed to load DuckDB extension `{}`", ext.name))?;
