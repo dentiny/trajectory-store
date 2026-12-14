@@ -2,6 +2,28 @@
 
 A Harbor-style Agent Trajectory Viewer that connects to [`duckdb-objserver`](https://github.com/dentiny/duckdb-objserver) via [`duckdb-objclient`](https://crates.io/crates/duckdb-objclient) to browse [`duckdb_agent_runs`](https://github.com/dentiny/duckdb_agent_runs) metadata (`agent_runs.jobs` / `agent_runs.trials`) and renders each trial's ATIF trajectory and embedded multimodal media directly from its Lance dataset (`dataset_uri`).
 
+## UI Overview
+
+### Harbor Catalog — Jobs
+
+Browse all ingested Harbor jobs with status pills, multi-select filters (agent, provider, model, time range), column visibility control, sorting, and pagination.
+
+![Harbor Catalog Jobs list](docs/images/harbor-jobs.png)
+
+### Harbor Catalog — Job Detail
+
+Inspect job-level metrics (completed/total trials, errors, cost USD, weighted cache hit rate), trial progress, evaluation cards, task-level aggregations (`Results`), per-trial outcomes (`Trials`), and raw `config`/`result` JSON (`Config`).
+
+![Harbor Catalog Job Detail](docs/images/harbor-job-detail.png)
+
+### ATIF / Lance Trajectory Viewer
+
+Clicking any trial opens its ATIF trajectory loaded directly from the trial's `.lance` dataset (`dataset_uri`), with `Previous`/`Next` trial navigation, `Trajectory`/`JSON` tabs, horizontal step jump bar, collapsible reasoning/system prompt/tool calls/observations, and inline Lance Blob V2 media.
+
+![ATIF Trajectory Viewer header and step navigation](docs/images/atif-viewer-multimodal.png)
+
+![ATIF Trajectory Viewer multimodal step with inline screenshot](docs/images/atif-viewer-steps.png)
+
 ## Architecture
 
 ```text
@@ -15,20 +37,6 @@ trajectory-viewer (Rust + Axum)
 
 - **Client-only**: `trajectory-viewer` does not manage or host `duckdb-objserver`. Point it at an existing `duckdb-objserver` Quack endpoint using CLI flags.
 - **Zero-copy trajectory storage**: DuckDB holds queryable Harbor job/trial metadata and each trial's `dataset_uri`; steps, `raw_json`, and Blob V2 images/audio are loaded on demand from the referenced `.lance` dataset.
-
-## Features
-
-- **Harbor Catalog UI**
-  - Browse **Jobs**, **Tasks** (aggregated per `(task_name, source, agent, provider, model)`), and **Trials**.
-  - Multi-select filters (agent, provider, model, task, time range), keyword search, column visibility toggle, server-side sorting, and pagination.
-  - Job detail header with status badge, 5-column metric strip (completed/total trials, imported trials, errors, cost USD, weighted cache hit rate), trial progress breakdown, evaluation cards, and raw `config`/`result` JSON view.
-- **ATIF Trajectory Viewer**
-  - Navigate between trials in the same job (`← Previous trial` / `Next trial →`).
-  - **Trajectory** and lazy-loaded **JSON** (`raw_json`) tabs.
-  - Summary header (step count, total cost, input/output tokens, Expand/Collapse all) and horizontal wheel-scrollable step jump bar (`#1 #2 ...`).
-  - Per-step cards with collapsible reasoning previews, collapsible system prompts, Markdown + GFM messages, collapsible tool calls & observations, and inline Lance Blob V2 image/audio rendering.
-- **Built-in Demo Mode (`--demo`)**
-  - Preview the full UI locally with embedded SWE-bench and OSWorld fixtures (including inline screenshot media) without needing a running `duckdb-objserver`.
 
 ## Usage
 
