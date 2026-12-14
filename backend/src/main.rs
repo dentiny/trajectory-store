@@ -1,0 +1,116 @@
+mod catalog;
+mod config;
+mod demo;
+mod lance_reader;
+mod models;
+mod routes;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use axum::Router;
+use clap::Parser;
+use duckdb_objclient::{AsyncQuackClient, ConnectionMode, QuackPoolConfig};
+use tower_http::cors::CorsLayer;
+use tower_http::services::{ServeDir, ServeFile};
+use tower_http::trace::TraceLayer;
+use tracing_subscriber::EnvFilter;
+
+use crate::catalog::{CatalogBackend, QuackCatalog};
+use crate::config::CliArgs;
+use crate::demo::DemoCatalog;
+use crate::models::AppInfo;
+use crate::routes::{AppState, api_router};
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("trajectory_viewer=info,tower_http=info")),
+        )
+        .init();
+
+    let args = CliArgs::parse();
+    args.catalog.validate()?;
+
+    let (catalog, info): (Arc<dyn CatalogBackend>, AppInfo) = if args.server.demo {
+        tracing::info!("starting trajectory-viewer in --demo mode");
+        (
+            Arc::new(DemoCatalog::new()),
+            AppInfo {
+                mode: "demo",
+                catalog: args.catalog.catalog.clone(),
+                schema: args.catalog.schema.clone(),
+                endpoint: None,
+            },
+        )
+    } else {
+        let client_cfg = args.duckdb_client.build_client_config()?;
+        let pool_cfg = QuackPoolConfig::default()
+            .with_max_size(args.duckdb_client.quack_pool_size.max(1))
+            .with_connection_mode(ConnectionMode::Eager);
+        tracing::info!(
+            endpoint = ?args.duckdb_client.quack_endpoint,
+            catalog = %args.catalog.catalog,
+            schema = %args.catalog.schema,
+            "connecting to duckdb-objserver via duckdb-objclient"
+        );
+        let client = AsyncQuackClient::connect_with_pool(client_cfg, pool_cfg)
+            .await
+            .context("failed to connect to duckdb-objserver")?;
+        let jobs_table = args.catalog.table_ref("jobs");
+        let trials_table = args.catalog.table_ref("trials");
+        (
+            Arc::new(QuackCatalog::new(client, jobs_table, trials_table)),
+            AppInfo {
+                mode: "quack",
+                catalog: args.catalog.catalog.clone(),
+                schema: args.catalog.schema.clone(),
+                endpoint: args.duckdb_client.quack_endpoint.clone(),
+            },
+        )
+    };
+
+    let state = Arc::new(AppState { info, catalog });
+    let mut app = Router::new()
+        .nest("/api", api_router(state))
+        .layer(CorsLayer::permissive())
+        .layer(TraceLayer::new_for_http());
+
+    let static_dir = args.server.static_dir.or_else(discover_static_dir);
+    if let Some(dir) = static_dir {
+        let index_file = dir.join("index.html");
+        tracing::info!(dir = %dir.display(), "serving frontend static assets");
+        app = app.fallback_service(
+            ServeDir::new(&dir).not_found_service(ServeFile::new(index_file)),
+        );
+    } else {
+        tracing::info!("no built frontend directory found; API-only mode (use Vite dev server)");
+    }
+
+    let listener = tokio::net::TcpListener::bind(&args.server.listen)
+        .await
+        .with_context(|| format!("failed to bind to {}", args.server.listen))?;
+    tracing::info!("trajectory-viewer listening on http://{}", args.server.listen);
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
+    Ok(())
+}
+
+fn discover_static_dir() -> Option<PathBuf> {
+    for cand in ["frontend/dist", "../frontend/dist"] {
+        let p = PathBuf::from(cand);
+        if p.join("index.html").is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+async fn shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+    tracing::info!("shutting down trajectory-viewer");
+}
