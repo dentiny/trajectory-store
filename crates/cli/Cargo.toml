@@ -14,7 +14,6 @@ categories = ["command-line-utilities", "database"]
 anyhow.workspace = true
 clap.workspace = true
 duckdb-objclient.workspace = true
-duckdb-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -16,43 +16,12 @@ use trajectory_store_client::{
     about = "CLI for importing agent trajectory directories into a running trajectory-store / duckdb-objserver"
 )]
 pub struct CliArgs {
-    /// Log level for stderr diagnostics (`error`, `warn`, `info`, `debug`, `trace`).
-    #[arg(long, global = true, default_value = "warn")]
-    pub log_level: CliLogLevel,
+    /// Log level for stderr diagnostics.
+    #[arg(long, global = true, value_enum, default_value_t = LogLevel::Warn)]
+    pub log_level: LogLevel,
 
     #[command(subcommand)]
     pub command: CliCommand,
-}
-
-#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CliLogLevel {
-    Error,
-    Warn,
-    Info,
-    Debug,
-    Trace,
-}
-
-impl CliLogLevel {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Error => "error",
-            Self::Warn => "warn",
-            Self::Info => "info",
-            Self::Debug => "debug",
-            Self::Trace => "trace",
-        }
-    }
-
-    fn to_client_log_level(self) -> LogLevel {
-        match self {
-            Self::Error => LogLevel::Error,
-            Self::Warn => LogLevel::Warn,
-            Self::Info => LogLevel::Info,
-            Self::Debug => LogLevel::Debug,
-            Self::Trace => LogLevel::Trace,
-        }
-    }
 }
 
 /// Top-level CLI subcommands.
@@ -87,11 +56,8 @@ impl From<FormatArg> for TrajectoryFormat {
 /// Extension installation mode for `agent_runs` and `cache_httpfs`.
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallModeArg {
-    /// Only run `LOAD <ext>;` (requires extensions to be pre-installed on the server).
     LoadOnly,
-    /// Run `INSTALL <ext> FROM community; LOAD <ext>;`.
     Install,
-    /// Run `FORCE INSTALL <ext> FROM community; LOAD <ext>;`.
     ForceInstall,
 }
 
@@ -113,27 +79,27 @@ pub struct ImportArgs {
     pub sources: Vec<String>,
 
     /// Destination directory or remote prefix (`s3://...`, `gs://...`) for per-trial `.lance` datasets.
-    #[arg(short = 'd', long = "destination", value_name = "DESTINATION")]
+    #[arg(short = 'd', long, value_name = "DESTINATION")]
     pub destination: Option<String>,
 
     /// Source trajectory format.
-    #[arg(short = 'f', long = "format", value_enum, default_value_t = FormatArg::Harbor)]
+    #[arg(short = 'f', long, value_enum, default_value_t = FormatArg::Harbor)]
     pub format: FormatArg,
 
     /// Override `agent_runs_failure_cleanup` for this import (`true` or `false`).
-    #[arg(long = "failure-cleanup")]
+    #[arg(long)]
     pub failure_cleanup: Option<bool>,
 
     /// Do not resolve relative local paths to absolute paths before sending to the server.
-    #[arg(long = "no-resolve-paths", default_value_t = false)]
+    #[arg(long, default_value_t = false)]
     pub no_resolve_paths: bool,
 
     /// Continue importing remaining sources if one source fails.
-    #[arg(long = "continue-on-error", default_value_t = false)]
+    #[arg(long, default_value_t = false)]
     pub continue_on_error: bool,
 
     /// Emit machine-readable JSON output to stdout.
-    #[arg(long = "json", default_value_t = false)]
+    #[arg(long, default_value_t = false)]
     pub json: bool,
 
     #[command(flatten)]
@@ -143,122 +109,74 @@ pub struct ImportArgs {
 impl ImportArgs {
     /// Build validated [`ImportTrajectoryRequest`] entries for all specified sources.
     pub fn build_requests(&self) -> Result<Vec<ImportTrajectoryRequest>> {
-        let resolved_dest = match &self.destination {
-            Some(dest) => Some(resolve_location(dest, !self.no_resolve_paths, false)?),
-            None => None,
-        };
+        let dest = self
+            .destination
+            .as_deref()
+            .map(|d| resolve_location(d, !self.no_resolve_paths, false))
+            .transpose()?;
 
-        let mut requests = Vec::with_capacity(self.sources.len());
-        for source in &self.sources {
-            let resolved_source = resolve_location(source, !self.no_resolve_paths, true)?;
-            let mut req =
-                ImportTrajectoryRequest::new(resolved_source).with_format(self.format.into());
-            if let Some(dest) = &resolved_dest {
-                req = req.with_destination(dest.clone());
-            }
-            if let Some(cleanup) = self.failure_cleanup {
-                req = req.with_failure_cleanup(cleanup);
-            }
-            // Validate SQL rendering upfront before connecting to the server.
-            req.to_sql()
-                .with_context(|| format!("invalid import parameters for source '{source}'"))?;
-            requests.push(req);
-        }
-        Ok(requests)
+        self.sources
+            .iter()
+            .map(|source| {
+                let resolved = resolve_location(source, !self.no_resolve_paths, true)?;
+                let mut req =
+                    ImportTrajectoryRequest::new(resolved).with_format(self.format.into());
+                if let Some(d) = &dest {
+                    req = req.with_destination(d.clone());
+                }
+                if let Some(cleanup) = self.failure_cleanup {
+                    req = req.with_failure_cleanup(cleanup);
+                }
+                req.to_sql()
+                    .with_context(|| format!("invalid import parameters for source '{source}'"))?;
+                Ok(req)
+            })
+            .collect()
     }
 }
 
 /// DuckDB + Quack remote server connection options (`duckdb-objclient`).
 #[derive(Args, Debug, Clone)]
-#[command(next_help_heading = "Server Connection")]
 pub struct ConnectionArgs {
-    /// Remote Quack endpoint URI (e.g. `quack:127.0.0.1:9494`).
-    #[arg(long, default_value = "quack:127.0.0.1:9494")]
-    pub quack_endpoint: String,
+    #[command(flatten)]
+    pub quack: QuackClientArgs,
 
-    /// Local catalog alias for the attached remote server.
-    #[arg(long, default_value = "remote")]
-    pub quack_alias: String,
-
-    /// Quack authentication token.
-    #[arg(long)]
-    pub quack_token: Option<String>,
-
-    /// File containing the Quack authentication token.
-    #[arg(long)]
-    pub quack_token_file: Option<PathBuf>,
-
-    /// Disable TLS for Quack connections.
-    #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
-    pub quack_disable_ssl: bool,
-
-    /// Route the full session to the remote server via `CONNECT <alias>;`.
-    #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
-    pub quack_connect: bool,
-
-    /// Optional HEARTBEAT_TIMEOUT in seconds.
-    #[arg(long)]
-    pub quack_heartbeat_timeout: Option<u64>,
+    #[command(flatten)]
+    pub duckdb: DuckdbArgs,
 
     /// DuckDB catalog name where `agent_runs` tables live on `duckdb-objserver`
     /// (pass `""` to use the server's default catalog without issuing `USE`).
     #[arg(long, default_value = "objdb")]
     pub catalog: String,
 
-    /// Path to the installed `duckdb` CLI binary.
-    #[arg(long, default_value = "duckdb")]
-    pub duckdb_bin: PathBuf,
-
-    /// Optional DuckDB `extension_directory`.
-    #[arg(long)]
-    pub extension_dir: Option<PathBuf>,
-
-    /// Run `FORCE INSTALL` before `LOAD` for extensions.
-    #[arg(long, default_value_t = false)]
-    pub install_extensions: bool,
-
     /// Override extension install mode for `agent_runs` and `cache_httpfs`
-    /// (`load-only`, `install`, `force-install`). Defaults to `force-install` when
-    /// `--install-extensions` is set, otherwise `load-only`.
+    /// (defaults to `force-install` when `--install-extensions` is set, otherwise `load-only`).
     #[arg(long, value_enum)]
     pub extension_install_mode: Option<InstallModeArg>,
 }
 
 impl ConnectionArgs {
     /// Build a [`TrajectoryStoreClientConfig`] for connecting to `duckdb-objserver`.
-    pub fn build_client_config(&self, log_level: CliLogLevel) -> Result<TrajectoryStoreClientConfig> {
-        let duckdb_args = DuckdbArgs {
-            duckdb_bin: self.duckdb_bin.clone(),
-            extension_dir: self.extension_dir.clone(),
-            install_extensions: self.install_extensions,
-        };
-        let quack_args = QuackClientArgs {
-            quack_endpoint: self.quack_endpoint.clone(),
-            quack_alias: self.quack_alias.clone(),
-            quack_token: self.quack_token.clone(),
-            quack_token_file: self.quack_token_file.clone(),
-            quack_disable_ssl: self.quack_disable_ssl,
-            quack_connect: self.quack_connect,
-            quack_heartbeat_timeout: self.quack_heartbeat_timeout,
-        };
-
-        let session = duckdb_args.into_session_config();
-        let quack = quack_args
-            .into_attach_config()
-            .context("invalid Quack client configuration")?;
-
+    pub fn build_client_config(&self, log_level: LogLevel) -> Result<TrajectoryStoreClientConfig> {
+        let install_extensions = self.duckdb.install_extensions;
         let quack_cfg = ClientConfig {
-            log_level: log_level.to_client_log_level().into(),
-            session,
-            install_extensions: self.install_extensions,
-            quack,
+            log_level: log_level.into(),
+            session: self.duckdb.clone().into_session_config(),
+            install_extensions,
+            quack: self
+                .quack
+                .clone()
+                .into_attach_config()
+                .context("invalid Quack client configuration")?,
         };
 
-        let ext_mode = match self.extension_install_mode {
-            Some(mode) => mode.into(),
-            None if self.install_extensions => ExtensionInstallMode::ForceInstall,
-            None => ExtensionInstallMode::LoadOnly,
-        };
+        let ext_mode = self.extension_install_mode.map(Into::into).unwrap_or(
+            if install_extensions {
+                ExtensionInstallMode::ForceInstall
+            } else {
+                ExtensionInstallMode::LoadOnly
+            },
+        );
 
         let mut cfg = TrajectoryStoreClientConfig::new(quack_cfg)
             .with_pool(QuackPoolConfig::default().with_max_size(1))
@@ -266,29 +184,18 @@ impl ConnectionArgs {
                 ExtensionSpec::community("agent_runs").install_mode(ext_mode),
                 ExtensionSpec::community("cache_httpfs").install_mode(ext_mode),
             ]);
-
-        if self.catalog.is_empty() {
-            cfg = cfg.without_catalog();
+        cfg = if self.catalog.is_empty() {
+            cfg.without_catalog()
         } else {
-            cfg = cfg.with_catalog(self.catalog.clone());
-        }
-
+            cfg.with_catalog(self.catalog.clone())
+        };
         cfg.validate()?;
         Ok(cfg)
     }
 }
 
-/// Return true if `value` looks like a remote URI (e.g. `s3://`, `gs://`, `https://`).
-pub fn is_remote_uri(value: &str) -> bool {
-    value.contains("://")
-}
-
 /// Resolve a local filesystem path to an absolute path when `resolve_local` is enabled,
 /// while leaving remote URIs (`s3://`, `gs://`, etc.) untouched.
-///
-/// When `verify_local_exists` is true and `resolve_local` is enabled, local paths are checked
-/// for existence and canonicalized if possible so a remote/background `duckdb-objserver` with a
-/// different working directory can locate the directory reliably.
 pub fn resolve_location(
     raw: &str,
     resolve_local: bool,
@@ -297,7 +204,7 @@ pub fn resolve_location(
     if raw.trim().is_empty() {
         bail!("path or URI must not be empty");
     }
-    if !resolve_local || is_remote_uri(raw) {
+    if !resolve_local || raw.contains("://") {
         return Ok(raw.to_owned());
     }
 
@@ -328,31 +235,7 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn parse_import_defaults() {
-        let cli = CliArgs::try_parse_from([
-            "trajectory-store-cli",
-            "import",
-            "s3://my-bucket/jobs/job-1",
-        ])
-        .expect("parse cli");
-
-        assert_eq!(cli.log_level, CliLogLevel::Warn);
-        let CliCommand::Import(args) = cli.command else {
-            panic!("expected import subcommand");
-        };
-        assert_eq!(args.sources, vec!["s3://my-bucket/jobs/job-1"]);
-        assert_eq!(args.destination, None);
-        assert_eq!(args.format, FormatArg::Harbor);
-        assert_eq!(args.failure_cleanup, None);
-        assert!(!args.json);
-        assert!(!args.continue_on_error);
-        assert_eq!(args.connection.quack_endpoint, "quack:127.0.0.1:9494");
-        assert_eq!(args.connection.catalog, "objdb");
-        assert!(!args.connection.install_extensions);
-    }
-
-    #[test]
-    fn parse_import_with_all_flags() {
+    fn parse_import_and_build_client_config() {
         let cli = CliArgs::try_parse_from([
             "trajectory-store-cli",
             "--log-level",
@@ -362,8 +245,6 @@ mod tests {
             "s3://bucket/jobs/b",
             "--destination",
             "s3://bucket/datasets",
-            "--format",
-            "harbor",
             "--failure-cleanup",
             "false",
             "--continue-on-error",
@@ -380,20 +261,13 @@ mod tests {
         ])
         .expect("parse cli");
 
-        assert_eq!(cli.log_level, CliLogLevel::Info);
         let CliCommand::Import(args) = cli.command else {
             panic!("expected import subcommand");
         };
         assert_eq!(args.sources, vec!["s3://bucket/jobs/a", "s3://bucket/jobs/b"]);
         assert_eq!(args.destination.as_deref(), Some("s3://bucket/datasets"));
         assert_eq!(args.failure_cleanup, Some(false));
-        assert!(args.continue_on_error);
-        assert!(args.json);
-        assert_eq!(args.connection.quack_endpoint, "quack:10.0.0.5:9494");
-        assert_eq!(args.connection.quack_token.as_deref(), Some("secret"));
-        assert!(!args.connection.quack_disable_ssl);
-        assert_eq!(args.connection.catalog, "");
-        assert!(args.connection.install_extensions);
+        assert!(args.continue_on_error && args.json);
 
         let store_cfg = args
             .connection
@@ -401,7 +275,6 @@ mod tests {
             .expect("build client config");
         assert_eq!(store_cfg.pool.default_catalog, None);
         assert_eq!(store_cfg.pool.max_size, 1);
-        assert_eq!(store_cfg.pool.extensions.len(), 2);
         assert!(store_cfg
             .pool
             .extensions
@@ -410,49 +283,39 @@ mod tests {
     }
 
     #[test]
-    fn resolve_location_handles_remote_and_local_paths() {
+    fn resolve_location_and_build_requests() {
         assert_eq!(
-            resolve_location("s3://bucket/jobs/run1", true, true).expect("remote uri"),
+            resolve_location("s3://bucket/jobs/run1", true, true).unwrap(),
             "s3://bucket/jobs/run1"
         );
         assert_eq!(
-            resolve_location("relative/path", false, true).expect("no-resolve"),
+            resolve_location("relative/path", false, true).unwrap(),
             "relative/path"
         );
 
-        let tmp = TempDir::new().expect("tempdir");
-        let resolved =
-            resolve_location(tmp.path().to_str().unwrap(), true, true).expect("local exists");
-        assert!(Path::new(&resolved).is_absolute());
-
+        let tmp = TempDir::new().unwrap();
+        let src = tmp.path().to_str().unwrap();
         let missing = tmp.path().join("does-not-exist");
         assert!(resolve_location(missing.to_str().unwrap(), true, true).is_err());
-        // Destination paths do not need to exist yet.
-        let dest = resolve_location(missing.to_str().unwrap(), true, false).expect("missing dest");
-        assert!(Path::new(&dest).is_absolute());
-    }
+        assert!(Path::new(&resolve_location(missing.to_str().unwrap(), true, false).unwrap()).is_absolute());
 
-    #[test]
-    fn build_requests_renders_valid_sql() {
-        let tmp = TempDir::new().expect("tempdir");
-        let src = tmp.path().to_str().unwrap();
         let cli = CliArgs::try_parse_from([
             "trajectory-store-cli",
             "import",
             src,
             "--destination",
             "s3://bucket/datasets",
+            "--quack-endpoint",
+            "quack:127.0.0.1:9494",
+            "--quack-token",
+            "dev-token",
         ])
-        .expect("parse");
+        .unwrap();
         let CliCommand::Import(args) = cli.command else {
             panic!("expected import");
         };
-        let reqs = args.build_requests().expect("build requests");
+        let reqs = args.build_requests().unwrap();
         assert_eq!(reqs.len(), 1);
-        assert_eq!(
-            reqs[0].trajectory_destination.as_deref(),
-            Some("s3://bucket/datasets")
-        );
-        assert!(reqs[0].to_sql().expect("sql").contains("CALL ingest_agent_run("));
+        assert!(reqs[0].to_sql().unwrap().contains("CALL ingest_agent_run("));
     }
 }

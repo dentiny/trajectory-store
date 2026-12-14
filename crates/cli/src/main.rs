@@ -14,7 +14,7 @@ async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-            let level = args.log_level.as_str();
+            let level = format!("{:?}", args.log_level).to_ascii_lowercase();
             EnvFilter::new(format!(
                 "trajectory_store_cli={level},trajectory_store_client={level},duckdb_objclient={level}"
             ))
