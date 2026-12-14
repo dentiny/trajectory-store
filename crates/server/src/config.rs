@@ -54,14 +54,14 @@ pub struct EmbeddedRunPlan {
 #[derive(Args, Debug, Clone)]
 pub struct LocalArgs {
     /// Local directory storing the embedded DuckDB object-storage database
-    /// (defaults to `.trajectory-store`).
-    #[arg(value_name = "DATA_DIR", conflicts_with = "data_dir")]
-    pub path: Option<PathBuf>,
+    /// (positional argument, defaults to `.trajectory-store`).
+    #[arg(value_name = "DATA_DIR", conflicts_with = "data_dir_flag")]
+    pub data_dir_pos: Option<PathBuf>,
 
     /// Local directory storing the embedded DuckDB object-storage database
-    /// (defaults to `.trajectory-store`).
-    #[arg(long)]
-    pub data_dir: Option<PathBuf>,
+    /// (flag form `--data-dir`, defaults to `.trajectory-store`).
+    #[arg(long = "data-dir", value_name = "DATA_DIR")]
+    pub data_dir_flag: Option<PathBuf>,
 
     /// Address to bind the web viewer HTTP server to.
     #[arg(long, default_value = "127.0.0.1:8080")]
@@ -104,11 +104,11 @@ pub struct LocalArgs {
 }
 
 impl LocalArgs {
-    /// Return the effective local data directory (positional `PATH`, `--data-dir`, or `.trajectory-store`).
+    /// Return the effective local data directory (positional `DATA_DIR`, `--data-dir`, or `.trajectory-store`).
     pub fn resolved_data_dir(&self) -> PathBuf {
-        self.path
+        self.data_dir_pos
             .clone()
-            .or_else(|| self.data_dir.clone())
+            .or_else(|| self.data_dir_flag.clone())
             .unwrap_or_else(|| PathBuf::from(DEFAULT_LOCAL_DATA_DIR))
     }
 
