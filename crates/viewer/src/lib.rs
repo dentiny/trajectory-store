@@ -1,21 +1,19 @@
-mod catalog;
-mod config;
-mod demo;
-mod lance_reader;
-mod models;
-mod routes;
+pub mod catalog;
+pub mod config;
+pub mod demo;
+pub mod lance_reader;
+pub mod models;
+pub mod routes;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use axum::Router;
-use clap::Parser;
 use duckdb_objclient::{AsyncQuackClient, ConnectionMode, QuackPoolConfig};
 use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
-use tracing_subscriber::EnvFilter;
 
 use crate::catalog::{CatalogBackend, QuackCatalog};
 use crate::config::CliArgs;
@@ -23,20 +21,33 @@ use crate::demo::DemoCatalog;
 use crate::models::AppInfo;
 use crate::routes::{AppState, api_router};
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("trajectory_viewer=info,tower_http=info")),
-        )
-        .init();
+/// Build the Axum router for the trajectory viewer API and optional static frontend.
+pub fn build_router(state: Arc<AppState>, static_dir: Option<PathBuf>) -> Router {
+    let mut app = Router::new()
+        .nest("/api", api_router(state))
+        .layer(CorsLayer::permissive())
+        .layer(TraceLayer::new_for_http());
 
-    let args = CliArgs::parse();
+    let static_dir = static_dir.or_else(discover_static_dir);
+    if let Some(dir) = static_dir {
+        let index_file = dir.join("index.html");
+        tracing::info!(dir = %dir.display(), "serving frontend static assets");
+        app = app.fallback_service(
+            ServeDir::new(&dir).not_found_service(ServeFile::new(index_file)),
+        );
+    } else {
+        tracing::info!("no built frontend directory found; API-only mode (use Vite dev server)");
+    }
+
+    app
+}
+
+/// Connect to the configured catalog backend and run the viewer HTTP server until Ctrl+C.
+pub async fn serve(args: CliArgs) -> Result<()> {
     args.catalog.validate()?;
 
     let (catalog, info): (Arc<dyn CatalogBackend>, AppInfo) = if args.server.demo {
-        tracing::info!("starting trajectory-viewer in --demo mode");
+        tracing::info!("starting trajectory-store-viewer in --demo mode");
         (
             Arc::new(DemoCatalog::new()),
             AppInfo {
@@ -74,34 +85,23 @@ async fn main() -> Result<()> {
     };
 
     let state = Arc::new(AppState { info, catalog });
-    let mut app = Router::new()
-        .nest("/api", api_router(state))
-        .layer(CorsLayer::permissive())
-        .layer(TraceLayer::new_for_http());
-
-    let static_dir = args.server.static_dir.or_else(discover_static_dir);
-    if let Some(dir) = static_dir {
-        let index_file = dir.join("index.html");
-        tracing::info!(dir = %dir.display(), "serving frontend static assets");
-        app = app.fallback_service(
-            ServeDir::new(&dir).not_found_service(ServeFile::new(index_file)),
-        );
-    } else {
-        tracing::info!("no built frontend directory found; API-only mode (use Vite dev server)");
-    }
+    let app = build_router(state, args.server.static_dir);
 
     let listener = tokio::net::TcpListener::bind(&args.server.listen)
         .await
         .with_context(|| format!("failed to bind to {}", args.server.listen))?;
-    tracing::info!("trajectory-viewer listening on http://{}", args.server.listen);
+    tracing::info!(
+        "trajectory-store-viewer listening on http://{}",
+        args.server.listen
+    );
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     Ok(())
 }
 
-fn discover_static_dir() -> Option<PathBuf> {
-    for cand in ["frontend/dist", "../frontend/dist"] {
+pub fn discover_static_dir() -> Option<PathBuf> {
+    for cand in ["frontend/dist", "../frontend/dist", "../../frontend/dist"] {
         let p = PathBuf::from(cand);
         if p.join("index.html").is_file() {
             return Some(p);
@@ -112,5 +112,5 @@ fn discover_static_dir() -> Option<PathBuf> {
 
 async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
-    tracing::info!("shutting down trajectory-viewer");
+    tracing::info!("shutting down trajectory-store-viewer");
 }

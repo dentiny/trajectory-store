@@ -1,0 +1,12 @@
+[package]
+name = "trajectory-store-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Rust client library for importing agent trajectories into DuckDB (duckdb_agent_runs) and object storage / local filesystem"
+
+[dependencies]
+anyhow.workspace = true
+duckdb-objclient.workspace = true
+serde.workspace = true
+serde_json.workspace = true

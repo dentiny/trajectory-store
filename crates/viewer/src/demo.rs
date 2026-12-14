@@ -25,6 +25,12 @@ pub struct DemoCatalog {
     trials: Vec<TrialSummary>,
 }
 
+impl Default for DemoCatalog {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DemoCatalog {
     pub fn new() -> Self {
         let fixture: DemoFixture =

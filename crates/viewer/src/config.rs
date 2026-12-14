@@ -7,7 +7,7 @@ use duckdb_objclient::config::{DuckdbArgs, LogLevel, QuackClientArgs};
 
 #[derive(Parser, Debug, Clone)]
 #[command(
-    name = "trajectory-viewer",
+    name = "trajectory-store-viewer",
     version,
     about = "Harbor-style Agent Trajectory Viewer backed by duckdb-objclient and Lance ATIF datasets"
 )]
