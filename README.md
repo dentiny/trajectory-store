@@ -92,6 +92,15 @@ cargo run -p trajectory-store-server -- viewer \
 
 Run `cargo run -p trajectory-store-server -- <local|objstore|viewer> --help` to inspect all available flags for each mode.
 
+### Single-binary build (embedded frontend)
+
+Build the frontend once and compile `trajectory-store-server` with `--features embed-frontend` to bundle `frontend/dist` directly into the binary:
+
+```bash
+(cd frontend && npm ci && npm run build)
+cargo build --release -p trajectory-store-server --features embed-frontend
+```
+
 ## API Endpoints
 
 | Endpoint | Description |
