@@ -1,0 +1,257 @@
+.atif-viewer {
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 24px 40px 56px;
+}
+.atif-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+}
+.atif-heading h1 {
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.atif-heading nav {
+  display: flex;
+  flex-shrink: 0;
+  gap: 8px;
+}
+.atif-meta,
+.atif-summary p {
+  color: #737373;
+  font-size: 12px;
+}
+.atif-tabs {
+  display: flex;
+  gap: 24px;
+  border-bottom: 1px solid #e5e5e5;
+  margin: 20px 0;
+}
+.atif-tabs button {
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 10px 0;
+  color: #737373;
+}
+.atif-tabs button:hover {
+  background: transparent;
+  color: #171717;
+}
+.atif-tabs button[aria-selected="true"] {
+  color: #171717;
+  border-bottom-color: #171717;
+}
+.atif-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+.atif-summary h2 {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0 0 4px;
+}
+.atif-summary p {
+  margin: 0;
+}
+.atif-step-navigation {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  margin: 16px 0;
+  padding-bottom: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+.atif-step-navigation a {
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  text-align: center;
+  background: #f5f5f5;
+  border: 1px solid #e5e5e5;
+  color: #525252;
+  font-size: 11px;
+  text-decoration: none;
+}
+.atif-step-navigation a:hover {
+  color: #171717;
+  background: #e5e5e5;
+}
+.atif-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #e5e5e5;
+}
+.atif-steps > li {
+  scroll-margin-top: 64px;
+}
+.atif-steps > li + li {
+  border-top: 1px solid #e5e5e5;
+}
+.atif-steps > li:nth-child(even) .trajectory-message {
+  background: #fafafa;
+}
+.trajectory-message {
+  background: #fff;
+}
+.trajectory-message-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: #737373;
+  font-size: 11px;
+  padding: 14px 16px;
+}
+.trajectory-source-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border: 1px solid #e5e5e5;
+  border-radius: 4px;
+  background: #f5f5f5;
+  color: #171717;
+  font-weight: 500;
+}
+.trajectory-source-agent,
+.trajectory-source-assistant {
+  color: #166534;
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+.trajectory-source-user {
+  color: #1e40af;
+  background: #eff6ff;
+  border-color: #bfdbfe;
+}
+.trajectory-message-body {
+  padding: 0 16px 14px;
+}
+.trajectory-text .content-markdown {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+.trajectory-text .content-markdown > :first-child { margin-top: 0; }
+.trajectory-text .content-markdown > :last-child { margin-bottom: 0; }
+.trajectory-text .content-markdown pre {
+  background: #fafafa;
+  border: 1px solid #e5e5e5;
+  padding: 12px;
+  overflow-x: auto;
+  font-family: "SFMono-Regular", Consolas, Menlo, monospace;
+  font-size: 12px;
+}
+.trajectory-text .content-markdown code {
+  font-family: "SFMono-Regular", Consolas, Menlo, monospace;
+  font-size: 12px;
+  background: #f5f5f5;
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+.trajectory-text .content-markdown pre code {
+  background: transparent;
+  padding: 0;
+}
+.wrap {
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
+  font-family: "SFMono-Regular", Consolas, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.atif-details {
+  border-top: 1px solid #ededed;
+  font-size: 12px;
+}
+.atif-details summary {
+  padding: 11px 16px;
+  cursor: pointer;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.atif-details summary::before {
+  content: "▸";
+  flex-shrink: 0;
+  color: #737373;
+}
+.atif-details[open] > summary::before {
+  content: "▾";
+}
+.atif-details summary::-webkit-details-marker {
+  display: none;
+}
+.atif-detail-label {
+  flex-shrink: 0;
+  font-weight: 500;
+}
+.atif-details small {
+  color: #737373;
+  margin-left: 8px;
+  font-weight: 400;
+}
+.atif-detail-preview {
+  color: #737373;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  font-size: 11px;
+}
+.atif-details > pre {
+  margin: 0;
+  padding: 12px 16px;
+  background: #fafafa;
+  border-top: 1px solid #ededed;
+}
+.atif-details > .trajectory-message-body {
+  padding-top: 10px;
+}
+.atif-system-preview {
+  padding: 0 16px 10px;
+  max-height: 7.5em;
+  line-height: 1.5;
+  overflow: hidden;
+  font-size: 12px;
+  color: #525252;
+}
+.atif-system-message > button {
+  margin: 0 16px 14px;
+  color: #525252;
+  font-size: 11px;
+}
+.atif-json {
+  padding: 20px;
+  background: #fafafa;
+  border: 1px solid #e5e5e5;
+  max-height: 75vh;
+  overflow: auto;
+  font-size: 12px;
+}
+.atif-media {
+  margin: 10px 0;
+}
+.atif-media img {
+  max-width: min(640px, 100%);
+  max-height: 360px;
+  border: 1px solid #e5e5e5;
+  display: block;
+}
+.atif-media audio {
+  width: min(360px, 100%);
+}
+.preview-note {
+  color: #737373;
+  font-size: 11px;
+  margin: 4px 0;
+}

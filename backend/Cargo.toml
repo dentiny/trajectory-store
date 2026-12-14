@@ -1,0 +1,25 @@
+[package]
+name = "trajectory-viewer"
+version = "0.1.0"
+edition = "2024"
+description = "Harbor-style Agent Trajectory Viewer backed by duckdb-objclient and Lance ATIF datasets"
+
+[dependencies]
+anyhow = "1.0"
+arrow-array = { version = "58.4", default-features = false }
+arrow-cast = "58.4"
+arrow-json = "58.4"
+arrow-schema = { version = "58.4", default-features = false }
+async-trait = "0.1"
+axum = "0.8"
+clap = { version = "4.5", features = ["derive"] }
+duckdb-objclient = "0.2.2"
+futures = "0.3"
+lance = { version = "14.0.3", default-features = false }
+lance-core = { version = "14.0.3", default-features = false }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
