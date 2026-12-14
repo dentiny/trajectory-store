@@ -3,6 +3,9 @@ name = "trajectory-store-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
 description = "Unified server entrypoint for trajectory-store (optionally launches duckdb-objserver alongside the web viewer)"
 
 [features]
