@@ -4,9 +4,15 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Rust client library for importing agent trajectories into DuckDB (duckdb_agent_runs) and object storage / local filesystem"
+readme = "README.md"
+repository = "https://github.com/dentiny/trajectory-viewer"
+homepage = "https://github.com/dentiny/trajectory-viewer"
+keywords = ["duckdb", "trajectory", "agent", "atif", "lance"]
+categories = ["database", "api-bindings"]
 
 [dependencies]
 anyhow.workspace = true
 duckdb-objclient.workspace = true
+duckdb-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
