@@ -316,7 +316,11 @@ fn with_store_extensions(mut cfg: ServerConfig, install_extensions: bool) -> Ser
     if !already_has_cache_httpfs {
         cfg = cfg.with_extension(ExtensionSpec::community("cache_httpfs").install_mode(mode));
     }
-    cfg.with_extension(ExtensionSpec::community("agent_runs").install_mode(mode))
+    let escaped_alias = cfg.mount.attach_alias.replace('"', "\"\"");
+    cfg.with_extension(ExtensionSpec::community("duck_schema").install_mode(mode))
+        .with_extension(ExtensionSpec::community("agent_runs").install_mode(mode))
+        .with_init_sql(format!("USE \"{escaped_alias}\";"))
+        .with_init_sql("CALL migrate_agent_runs_schema();")
 }
 
 fn empty_s3_args() -> S3Args {
