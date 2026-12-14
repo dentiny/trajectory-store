@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 description = "Harbor-style Agent Trajectory Viewer backed by duckdb-objclient and Lance ATIF datasets"
 
+[features]
+default = []
+embed-frontend = ["dep:mime_guess", "dep:rust-embed"]
+
 [dependencies]
 anyhow.workspace = true
 arrow-array.workspace = true
@@ -18,6 +22,8 @@ duckdb-objclient.workspace = true
 futures.workspace = true
 lance.workspace = true
 lance-core.workspace = true
+mime_guess = { workspace = true, optional = true }
+rust-embed = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

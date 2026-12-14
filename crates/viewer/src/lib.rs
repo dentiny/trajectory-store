@@ -1,6 +1,8 @@
 pub mod catalog;
 pub mod config;
 pub mod demo;
+#[cfg(feature = "embed-frontend")]
+mod embedded;
 pub mod lance_reader;
 pub mod models;
 pub mod routes;
@@ -31,12 +33,22 @@ pub fn build_router(state: Arc<AppState>, static_dir: Option<PathBuf>) -> Router
     let static_dir = static_dir.or_else(discover_static_dir);
     if let Some(dir) = static_dir {
         let index_file = dir.join("index.html");
-        tracing::info!(dir = %dir.display(), "serving frontend static assets");
+        tracing::info!(dir = %dir.display(), "serving frontend static assets from disk");
         app = app.fallback_service(
             ServeDir::new(&dir).not_found_service(ServeFile::new(index_file)),
         );
     } else {
-        tracing::info!("no built frontend directory found; API-only mode (use Vite dev server)");
+        #[cfg(feature = "embed-frontend")]
+        {
+            tracing::info!("serving embedded frontend static assets");
+            app = app.fallback(embedded::serve_embedded);
+        }
+        #[cfg(not(feature = "embed-frontend"))]
+        {
+            tracing::info!(
+                "no built frontend directory found; API-only mode (use Vite dev server or build with --features embed-frontend)"
+            );
+        }
     }
 
     app

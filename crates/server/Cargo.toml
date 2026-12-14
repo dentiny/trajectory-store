@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 description = "Unified server entrypoint for trajectory-store (optionally launches duckdb-objserver alongside the web viewer)"
 
+[features]
+default = []
+embed-frontend = ["trajectory-store-viewer/embed-frontend"]
+
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
