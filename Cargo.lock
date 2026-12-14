@@ -5071,6 +5071,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "duckdb-objclient",
+ "duckdb-util",
  "serde",
  "serde_json",
 ]

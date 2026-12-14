@@ -40,4 +40,4 @@ By default, `TrajectoryStoreClientConfig::new(...)` runs `FORCE INSTALL` and `LO
 - `duck_schema` (`community`) — enables `schema_evolve` / `schema_rollback` for additional user-defined tables.
 - `cache_httpfs` (`community`) — cached remote object storage access (`s3://`, `gs://`, `https://`, etc.).
 
-Additional extensions can be appended with `TrajectoryStoreClientConfig::with_extension`, and `with_install_extensions(false)` disables `FORCE INSTALL` for offline environments.
+Additional extensions can be appended with `TrajectoryStoreClientConfig::with_extension`, and `with_extension_install_mode(ExtensionInstallMode::LoadOnly)` disables `FORCE INSTALL` for offline environments.

@@ -1,4 +1,5 @@
-use anyhow::{Result, bail};
+use anyhow::Result;
+use duckdb_util::{sql_literal, validate_non_empty};
 use serde::{Deserialize, Serialize};
 
 /// Parameters for importing a job directory or prefix via `CALL ingest_agent_run(...)`.
@@ -50,20 +51,17 @@ impl ImportTrajectoryRequest {
 
     /// Render the `CALL ingest_agent_run(...)` SQL statement.
     pub fn to_sql(&self) -> Result<String> {
-        validate_str_arg(&self.source, "source")?;
-        let mut args = vec![sql_string_literal(&self.source)];
+        validate_non_empty(&self.source, "source")?;
+        let mut args = vec![sql_literal(&self.source)];
 
         if let Some(dest) = &self.trajectory_destination {
-            validate_str_arg(dest, "trajectory_destination")?;
-            args.push(format!(
-                "trajectory_destination := {}",
-                sql_string_literal(dest)
-            ));
+            validate_non_empty(dest, "trajectory_destination")?;
+            args.push(format!("trajectory_destination := {}", sql_literal(dest)));
         }
 
         if let Some(format) = &self.format {
-            validate_str_arg(format, "format")?;
-            args.push(format!("format := {}", sql_string_literal(format)));
+            validate_non_empty(format, "format")?;
+            args.push(format!("format := {}", sql_literal(format)));
         }
 
         Ok(format!("CALL ingest_agent_run({});", args.join(", ")))
@@ -76,20 +74,6 @@ pub struct ImportTrajectoryResult {
     pub job_id: String,
     pub job_name: String,
     pub trials_ingested: u64,
-}
-
-fn validate_str_arg(value: &str, field: &str) -> Result<()> {
-    if value.is_empty() {
-        bail!("{field} must not be empty");
-    }
-    if value.chars().any(char::is_control) {
-        bail!("{field} must not contain control characters");
-    }
-    Ok(())
-}
-
-fn sql_string_literal(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
 }
 
 #[cfg(test)]

@@ -2,8 +2,9 @@ use anyhow::{Context, Result};
 use duckdb_objclient::{
     AsyncQuackClient, ConnectionMode, QuackClient, SchemaEvolveRequest, SchemaRollbackRequest,
 };
+use duckdb_util::{install_and_load_sql, quote_ident, validate_non_empty};
 
-use crate::config::{SessionOptions, TrajectoryStoreClientConfig, validate_ident};
+use crate::config::{SessionOptions, TrajectoryStoreClientConfig};
 use crate::ingest::{ImportTrajectoryRequest, ImportTrajectoryResult};
 
 /// Client for ingesting agent trajectories into a `duckdb-objserver` instance
@@ -138,21 +139,17 @@ impl TrajectoryStoreClient {
 
 fn prepare_session(client: &mut QuackClient, session: &SessionOptions) -> Result<()> {
     if let Some(catalog) = &session.catalog {
-        validate_ident(catalog, "catalog")?;
+        validate_non_empty(catalog, "catalog")?;
         client
-            .execute(&format!("USE \"{catalog}\";"))
+            .execute(&format!("USE {};", quote_ident(catalog)))
             .with_context(|| format!("failed to select catalog `{catalog}`"))?;
     }
 
     for ext in &session.extensions {
-        if ext.install {
-            client
-                .execute(&ext.install_sql()?)
-                .with_context(|| format!("failed to install DuckDB extension `{}`", ext.name))?;
-        }
+        let sql = install_and_load_sql(ext)?;
         client
-            .execute(&ext.load_sql()?)
-            .with_context(|| format!("failed to load DuckDB extension `{}`", ext.name))?;
+            .execute(&sql)
+            .with_context(|| format!("failed to install/load DuckDB extension `{}`", ext.name))?;
     }
 
     Ok(())

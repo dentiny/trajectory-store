@@ -13,5 +13,6 @@ categories = ["database", "api-bindings"]
 [dependencies]
 anyhow.workspace = true
 duckdb-objclient.workspace = true
+duckdb-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true

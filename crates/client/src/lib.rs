@@ -30,9 +30,10 @@ pub mod config;
 pub mod ingest;
 
 pub use client::TrajectoryStoreClient;
-pub use config::{ExtensionSpec, SessionOptions, TrajectoryStoreClientConfig};
+pub use config::{SessionOptions, TrajectoryStoreClientConfig};
 pub use duckdb_objclient::{
     AsyncQuackClient, ClientConfig, ConnectionMode, QuackPoolConfig, SchemaEvolveRequest,
     SchemaRollbackRequest,
 };
+pub use duckdb_util::{ExtensionInstallMode, ExtensionSource, ExtensionSpec};
 pub use ingest::{ImportTrajectoryRequest, ImportTrajectoryResult};
