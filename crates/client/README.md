@@ -11,16 +11,11 @@ use trajectory_store_client::{
 };
 
 # async fn example(quack_cfg: ClientConfig) -> anyhow::Result<()> {
-let store_cfg = TrajectoryStoreClientConfig::default()
-    .with_catalog("objdb")
-    .with_install_extensions(false);
+let config = TrajectoryStoreClientConfig::new(quack_cfg)
+    .with_pool(QuackPoolConfig::default().with_max_size(4))
+    .with_catalog("objdb");
 
-let client = TrajectoryStoreClient::connect(
-    quack_cfg,
-    QuackPoolConfig::default(),
-    store_cfg,
-)
-.await?;
+let client = TrajectoryStoreClient::connect(config).await?;
 
 let result = client
     .import_trajectory(
@@ -39,7 +34,7 @@ println!(
 
 ## Extensions
 
-By default, `TrajectoryStoreClientConfig::default()` loads:
+By default, `TrajectoryStoreClientConfig::new(...)` loads:
 
 - `agent_runs` (from DuckDB `community`) — provides `CALL ingest_agent_run(...)` and manages `agent_runs.jobs` / `agent_runs.trials` migrations.
 - `duck_schema` (from DuckDB `community`) — enables `schema_evolve` / `schema_rollback` for additional user-defined tables.

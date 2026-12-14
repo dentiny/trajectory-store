@@ -6,17 +6,12 @@
 //!
 //! ```no_run
 //! use trajectory_store_client::{
-//!     ClientConfig, ImportTrajectoryRequest, QuackPoolConfig, TrajectoryStoreClient,
-//!     TrajectoryStoreClientConfig,
+//!     ClientConfig, ImportTrajectoryRequest, TrajectoryStoreClient, TrajectoryStoreClientConfig,
 //! };
 //!
 //! # async fn run(quack_cfg: ClientConfig) -> anyhow::Result<()> {
-//! let client = TrajectoryStoreClient::connect(
-//!     quack_cfg,
-//!     QuackPoolConfig::default(),
-//!     TrajectoryStoreClientConfig::default().with_catalog("objdb"),
-//! )
-//! .await?;
+//! let config = TrajectoryStoreClientConfig::new(quack_cfg).with_catalog("objdb");
+//! let client = TrajectoryStoreClient::connect(config).await?;
 //!
 //! let imported = client
 //!     .import_trajectory(
@@ -35,7 +30,7 @@ pub mod config;
 pub mod ingest;
 
 pub use client::TrajectoryStoreClient;
-pub use config::{ExtensionSpec, TrajectoryStoreClientConfig};
+pub use config::{ExtensionSpec, SessionOptions, TrajectoryStoreClientConfig};
 pub use duckdb_objclient::{
     AsyncQuackClient, ClientConfig, ConnectionMode, QuackPoolConfig, SchemaEvolveRequest,
     SchemaRollbackRequest,

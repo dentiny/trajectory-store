@@ -1,4 +1,5 @@
 use anyhow::{Result, bail};
+use duckdb_objclient::{ClientConfig, QuackPoolConfig};
 use serde::{Deserialize, Serialize};
 
 /// A DuckDB extension to install (optionally) and load on the remote server session.
@@ -54,9 +55,9 @@ impl ExtensionSpec {
     }
 }
 
-/// Configuration for [`crate::TrajectoryStoreClient`].
+/// Session-level DuckDB catalog and extension settings shared across pooled sessions.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct TrajectoryStoreClientConfig {
+pub struct SessionOptions {
     /// Target DuckDB catalog to `USE` before loading extensions and ingesting
     /// (defaults to `Some("objdb")`). Set to `None` to use the server's default catalog.
     pub catalog: Option<String>,
@@ -70,7 +71,7 @@ pub struct TrajectoryStoreClientConfig {
     pub failure_cleanup: Option<bool>,
 }
 
-impl Default for TrajectoryStoreClientConfig {
+impl Default for SessionOptions {
     fn default() -> Self {
         Self {
             catalog: Some("objdb".to_owned()),
@@ -83,47 +84,7 @@ impl Default for TrajectoryStoreClientConfig {
     }
 }
 
-impl TrajectoryStoreClientConfig {
-    /// Target a specific DuckDB catalog (`USE "<catalog>";`).
-    pub fn with_catalog(mut self, catalog: impl Into<String>) -> Self {
-        self.catalog = Some(catalog.into());
-        self
-    }
-
-    /// Use the remote DuckDB server's default catalog without issuing `USE`.
-    pub fn without_catalog(mut self) -> Self {
-        self.catalog = None;
-        self
-    }
-
-    /// Append an additional DuckDB extension to load (deduplicated by name).
-    pub fn with_extension(mut self, ext: ExtensionSpec) -> Self {
-        if !self.extensions.iter().any(|e| e.name == ext.name) {
-            self.extensions.push(ext);
-        }
-        self
-    }
-
-    /// Replace the configured extension list.
-    pub fn with_extensions(mut self, extensions: impl IntoIterator<Item = ExtensionSpec>) -> Self {
-        self.extensions = extensions.into_iter().collect();
-        self
-    }
-
-    /// Toggle `FORCE INSTALL` before `LOAD` for all configured extensions.
-    pub fn with_install_extensions(mut self, install: bool) -> Self {
-        for ext in &mut self.extensions {
-            ext.install = install;
-        }
-        self
-    }
-
-    /// Set the default `agent_runs_failure_cleanup` session setting.
-    pub fn with_failure_cleanup(mut self, enabled: bool) -> Self {
-        self.failure_cleanup = Some(enabled);
-        self
-    }
-
+impl SessionOptions {
     /// Validate catalog and extension identifiers.
     pub fn validate(&self) -> Result<()> {
         if let Some(catalog) = &self.catalog {
@@ -133,6 +94,85 @@ impl TrajectoryStoreClientConfig {
             ext.to_sql()?;
         }
         Ok(())
+    }
+}
+
+/// Unified configuration for connecting [`crate::TrajectoryStoreClient`] to `duckdb-objserver`.
+///
+/// Combines `duckdb-objclient` connection settings (`quack`), connection pool settings (`pool`),
+/// and trajectory store session options (`catalog`, `extensions`, `failure_cleanup`).
+#[derive(Debug, Clone)]
+pub struct TrajectoryStoreClientConfig {
+    /// Remote `duckdb-objserver` Quack connection configuration.
+    pub quack: ClientConfig,
+
+    /// Connection pool settings for `AsyncQuackClient` (defaults to [`QuackPoolConfig::default()`]).
+    pub pool: QuackPoolConfig,
+
+    /// Session-level catalog, extension, and cleanup options.
+    pub session: SessionOptions,
+}
+
+impl TrajectoryStoreClientConfig {
+    /// Create a new client configuration from a `duckdb-objclient` [`ClientConfig`],
+    /// using default pool settings and default extensions (`agent_runs`, `duck_schema`).
+    pub fn new(quack: ClientConfig) -> Self {
+        Self {
+            quack,
+            pool: QuackPoolConfig::default(),
+            session: SessionOptions::default(),
+        }
+    }
+
+    /// Override the connection pool configuration.
+    pub fn with_pool(mut self, pool: QuackPoolConfig) -> Self {
+        self.pool = pool;
+        self
+    }
+
+    /// Target a specific DuckDB catalog (`USE "<catalog>";`).
+    pub fn with_catalog(mut self, catalog: impl Into<String>) -> Self {
+        self.session.catalog = Some(catalog.into());
+        self
+    }
+
+    /// Use the remote DuckDB server's default catalog without issuing `USE`.
+    pub fn without_catalog(mut self) -> Self {
+        self.session.catalog = None;
+        self
+    }
+
+    /// Append an additional DuckDB extension to load (deduplicated by name).
+    pub fn with_extension(mut self, ext: ExtensionSpec) -> Self {
+        if !self.session.extensions.iter().any(|e| e.name == ext.name) {
+            self.session.extensions.push(ext);
+        }
+        self
+    }
+
+    /// Replace the configured extension list.
+    pub fn with_extensions(mut self, extensions: impl IntoIterator<Item = ExtensionSpec>) -> Self {
+        self.session.extensions = extensions.into_iter().collect();
+        self
+    }
+
+    /// Toggle `FORCE INSTALL` before `LOAD` for all configured extensions.
+    pub fn with_install_extensions(mut self, install: bool) -> Self {
+        for ext in &mut self.session.extensions {
+            ext.install = install;
+        }
+        self
+    }
+
+    /// Set the default `agent_runs_failure_cleanup` session setting.
+    pub fn with_failure_cleanup(mut self, enabled: bool) -> Self {
+        self.session.failure_cleanup = Some(enabled);
+        self
+    }
+
+    /// Validate catalog and extension identifiers.
+    pub fn validate(&self) -> Result<()> {
+        self.session.validate()
     }
 }
 
@@ -175,19 +215,21 @@ mod tests {
     }
 
     #[test]
-    fn default_config_includes_agent_runs_and_duck_schema() {
-        let cfg = TrajectoryStoreClientConfig::default()
-            .with_extension(ExtensionSpec::core("httpfs"))
-            .with_extension(ExtensionSpec::community("agent_runs"));
-        assert!(cfg.validate().is_ok());
-        assert_eq!(cfg.catalog.as_deref(), Some("objdb"));
-        let names: Vec<&str> = cfg.extensions.iter().map(|e| e.name.as_str()).collect();
+    fn default_session_options_include_agent_runs_and_duck_schema() {
+        let mut opts = SessionOptions::default();
+        opts.extensions.push(ExtensionSpec::core("httpfs"));
+        assert!(opts.validate().is_ok());
+        assert_eq!(opts.catalog.as_deref(), Some("objdb"));
+        let names: Vec<&str> = opts.extensions.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, vec!["agent_runs", "duck_schema", "httpfs"]);
     }
 
     #[test]
-    fn config_rejects_invalid_catalog() {
-        let cfg = TrajectoryStoreClientConfig::default().with_catalog("objdb; DROP TABLE x");
-        assert!(cfg.validate().is_err());
+    fn session_options_rejects_invalid_catalog() {
+        let opts = SessionOptions {
+            catalog: Some("objdb; DROP TABLE x".to_owned()),
+            ..SessionOptions::default()
+        };
+        assert!(opts.validate().is_err());
     }
 }

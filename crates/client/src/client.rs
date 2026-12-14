@@ -1,10 +1,9 @@
 use anyhow::{Context, Result};
 use duckdb_objclient::{
-    AsyncQuackClient, ClientConfig, ConnectionMode, QuackClient, QuackPoolConfig,
-    SchemaEvolveRequest, SchemaRollbackRequest,
+    AsyncQuackClient, ConnectionMode, QuackClient, SchemaEvolveRequest, SchemaRollbackRequest,
 };
 
-use crate::config::{ExtensionSpec, TrajectoryStoreClientConfig, validate_ident};
+use crate::config::{ExtensionSpec, SessionOptions, TrajectoryStoreClientConfig, validate_ident};
 use crate::ingest::{ImportTrajectoryRequest, ImportTrajectoryResult};
 
 /// Client for ingesting agent trajectories into a `duckdb-objserver` instance
@@ -12,28 +11,24 @@ use crate::ingest::{ImportTrajectoryRequest, ImportTrajectoryResult};
 #[derive(Clone)]
 pub struct TrajectoryStoreClient {
     client: AsyncQuackClient,
-    config: TrajectoryStoreClientConfig,
+    session: SessionOptions,
 }
 
 impl TrajectoryStoreClient {
-    /// Connect to `duckdb-objserver` and return a configured [`TrajectoryStoreClient`].
+    /// Connect to `duckdb-objserver` using a unified [`TrajectoryStoreClientConfig`].
     ///
-    /// When `pool_config.connection_mode` is [`ConnectionMode::Eager`], this also
+    /// When `config.pool.connection_mode` is [`ConnectionMode::Eager`], this also
     /// initializes the configured catalog and extensions immediately so missing
     /// extensions fail fast.
-    pub async fn connect(
-        quack_config: ClientConfig,
-        pool_config: QuackPoolConfig,
-        store_config: TrajectoryStoreClientConfig,
-    ) -> Result<Self> {
-        store_config.validate()?;
-        let eager = pool_config.connection_mode == ConnectionMode::Eager;
-        let client = AsyncQuackClient::connect_with_pool(quack_config, pool_config)
+    pub async fn connect(config: TrajectoryStoreClientConfig) -> Result<Self> {
+        config.validate()?;
+        let eager = config.pool.connection_mode == ConnectionMode::Eager;
+        let client = AsyncQuackClient::connect_with_pool(config.quack, config.pool)
             .await
             .context("failed to connect to duckdb-objserver")?;
         let store = Self {
             client,
-            config: store_config,
+            session: config.session,
         };
         if eager {
             store.init_extensions().await?;
@@ -41,21 +36,18 @@ impl TrajectoryStoreClient {
         Ok(store)
     }
 
-    /// Wrap an existing [`AsyncQuackClient`] with default [`TrajectoryStoreClientConfig`].
+    /// Wrap an existing [`AsyncQuackClient`] with default [`SessionOptions`].
     pub fn new(client: AsyncQuackClient) -> Self {
         Self {
             client,
-            config: TrajectoryStoreClientConfig::default(),
+            session: SessionOptions::default(),
         }
     }
 
-    /// Wrap an existing [`AsyncQuackClient`] with explicit [`TrajectoryStoreClientConfig`].
-    pub fn from_client(
-        client: AsyncQuackClient,
-        config: TrajectoryStoreClientConfig,
-    ) -> Result<Self> {
-        config.validate()?;
-        Ok(Self { client, config })
+    /// Wrap an existing [`AsyncQuackClient`] with explicit [`SessionOptions`].
+    pub fn from_client(client: AsyncQuackClient, session: SessionOptions) -> Result<Self> {
+        session.validate()?;
+        Ok(Self { client, session })
     }
 
     /// Borrow the underlying [`AsyncQuackClient`].
@@ -63,16 +55,16 @@ impl TrajectoryStoreClient {
         &self.client
     }
 
-    /// Borrow the active [`TrajectoryStoreClientConfig`].
-    pub fn config(&self) -> &TrajectoryStoreClientConfig {
-        &self.config
+    /// Borrow the active [`SessionOptions`].
+    pub fn session_options(&self) -> &SessionOptions {
+        &self.session
     }
 
     /// Run `USE <catalog>` (if configured) and load all configured extensions on a session.
     pub async fn init_extensions(&self) -> Result<()> {
-        let cfg = self.config.clone();
+        let session = self.session.clone();
         self.client
-            .with_client(move |q| prepare_session(q, &cfg, false))
+            .with_client(move |q| prepare_session(q, &session, false))
             .await
     }
 
@@ -87,12 +79,12 @@ impl TrajectoryStoreClient {
     ) -> Result<ImportTrajectoryResult> {
         let call_sql = request.to_sql()?;
         let needs_httpfs = request.uses_s3();
-        let failure_cleanup = request.failure_cleanup.or(self.config.failure_cleanup);
-        let cfg = self.config.clone();
+        let failure_cleanup = request.failure_cleanup.or(self.session.failure_cleanup);
+        let session = self.session.clone();
 
         self.client
             .with_client(move |q| {
-                prepare_session(q, &cfg, needs_httpfs)?;
+                prepare_session(q, &session, needs_httpfs)?;
                 if let Some(enabled) = failure_cleanup {
                     q.execute(&format!("SET agent_runs_failure_cleanup = {enabled};"))
                         .context("failed to configure agent_runs_failure_cleanup")?;
@@ -111,10 +103,10 @@ impl TrajectoryStoreClient {
 
     /// Apply a versioned schema evolution using the `duck_schema` extension.
     pub async fn schema_evolve(&self, req: SchemaEvolveRequest) -> Result<Vec<serde_json::Value>> {
-        let cfg = self.config.clone();
+        let session = self.session.clone();
         self.client
             .with_client(move |q| {
-                prepare_session(q, &cfg, false)?;
+                prepare_session(q, &session, false)?;
                 q.schema_evolve(&req)
             })
             .await
@@ -125,10 +117,10 @@ impl TrajectoryStoreClient {
         &self,
         req: SchemaRollbackRequest,
     ) -> Result<Vec<serde_json::Value>> {
-        let cfg = self.config.clone();
+        let session = self.session.clone();
         self.client
             .with_client(move |q| {
-                prepare_session(q, &cfg, false)?;
+                prepare_session(q, &session, false)?;
                 q.schema_rollback(&req)
             })
             .await
@@ -147,10 +139,10 @@ impl TrajectoryStoreClient {
 
 fn prepare_session(
     client: &mut QuackClient,
-    config: &TrajectoryStoreClientConfig,
+    session: &SessionOptions,
     ensure_httpfs: bool,
 ) -> Result<()> {
-    if let Some(catalog) = &config.catalog {
+    if let Some(catalog) = &session.catalog {
         validate_ident(catalog, "catalog")?;
         client
             .execute(&format!("USE \"{catalog}\";"))
@@ -158,7 +150,7 @@ fn prepare_session(
     }
 
     let mut has_httpfs = false;
-    for ext in &config.extensions {
+    for ext in &session.extensions {
         if ext.name.eq_ignore_ascii_case("httpfs") {
             has_httpfs = true;
         }
